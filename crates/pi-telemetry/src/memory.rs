@@ -8,6 +8,7 @@ use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+use crate::TelemetryText;
 use crate::attributes::{SpanAttributes, TelemetryCarrier};
 use crate::context::{
     ContextRef, PropagationRef, SpanLink, SpanOptions, SpanOutcome, SpanRef, SpanStatus,
@@ -186,18 +187,15 @@ struct Parent {
     span: Option<usize>,
 }
 
+fn carrier_get<'a>(carrier: &'a TelemetryCarrier, key: &str) -> Option<&'a TelemetryText> {
+    carrier.get_str(key)
+}
+
 fn carrier_id(carrier: &TelemetryCarrier) -> String {
-    format!(
-        "{}:{}",
-        carrier
-            .get(SCOPE_KEY)
-            .map(String::as_str)
-            .unwrap_or("undefined"),
-        carrier
-            .get(SPAN_KEY)
-            .map(String::as_str)
-            .unwrap_or("undefined")
-    )
+    let part = |key| {
+        carrier_get(carrier, key).map_or_else(|| "undefined".to_string(), ToString::to_string)
+    };
+    format!("{}:{}", part(SCOPE_KEY), part(SPAN_KEY))
 }
 
 /// Identity of a context created by any in-memory recorder; survives settlement.
@@ -266,12 +264,12 @@ impl InMemoryTelemetryContext {
         state.next_span_id += 1;
         let trace = parent
             .as_ref()
-            .and_then(|parent| parent.context.get(TRACE_KEY).cloned())
-            .unwrap_or_else(|| format!("{}:{id}", state.scope));
+            .and_then(|parent| carrier_get(&parent.context, TRACE_KEY).cloned())
+            .unwrap_or_else(|| format!("{}:{id}", state.scope).into());
         let mut context = TelemetryCarrier::new();
-        context.insert(SCOPE_KEY.to_string(), state.scope.clone());
-        context.insert(SPAN_KEY.to_string(), id.to_string());
-        context.insert(TRACE_KEY.to_string(), trace);
+        context.insert(SCOPE_KEY.into(), state.scope.clone().into());
+        context.insert(SPAN_KEY.into(), id.to_string().into());
+        context.insert(TRACE_KEY.into(), trace);
         state.spans.push(MutableSpan {
             started_ms: self.clock.now_ms(),
             clock: self.clock.performance_now_ms(),
@@ -357,7 +355,9 @@ impl InMemoryTelemetryContext {
             .filter(|span| span.settled)
             .map(|span| StoredSpan {
                 id: carrier_id(&span.context),
-                trace_id: span.context.get(TRACE_KEY).cloned().unwrap_or_default(),
+                trace_id: carrier_get(&span.context, TRACE_KEY)
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
                 parent_id: span.parent_context.as_ref().map(carrier_id),
                 name: span.name.clone(),
                 started_ms: span.started_ms,
@@ -376,7 +376,9 @@ impl InMemoryTelemetryContext {
                     .links
                     .iter()
                     .map(|link| StoredLink {
-                        trace_id: link.context.get(TRACE_KEY).cloned().unwrap_or_default(),
+                        trace_id: carrier_get(&link.context, TRACE_KEY)
+                            .map(ToString::to_string)
+                            .unwrap_or_default(),
                         span_id: carrier_id(&link.context),
                         attributes: Some(link.attributes.clone()),
                     })
@@ -441,23 +443,23 @@ impl InMemoryTelemetryContext {
     pub fn extract(&self, carrier: Option<&TelemetryCarrier>) -> ContextRef {
         let identity = carrier.and_then(|carrier| {
             Some((
-                carrier.get(SCOPE_KEY)?.clone(),
-                carrier.get(SPAN_KEY)?.clone(),
-                carrier.get(TRACE_KEY)?.clone(),
+                carrier_get(carrier, SCOPE_KEY)?.clone(),
+                carrier_get(carrier, SPAN_KEY)?.clone(),
+                carrier_get(carrier, TRACE_KEY)?.clone(),
             ))
         });
         let Some((scope, span, trace)) = identity else {
             return self.arc();
         };
-        let local_id = if scope == self.state.lock().scope {
-            span.parse::<u64>().ok()
+        let local_id = if scope.as_str() == Some(self.state.lock().scope.as_str()) {
+            span.as_str().and_then(|span| span.parse::<u64>().ok())
         } else {
             None
         };
         let mut context = TelemetryCarrier::new();
-        context.insert(SCOPE_KEY.to_string(), scope);
-        context.insert(SPAN_KEY.to_string(), span);
-        context.insert(TRACE_KEY.to_string(), trace);
+        context.insert(SCOPE_KEY.into(), scope);
+        context.insert(SPAN_KEY.into(), span);
+        context.insert(TRACE_KEY.into(), trace);
         Arc::new(InMemoryParent {
             root: self.arc(),
             context,
@@ -722,6 +724,9 @@ impl TelemetryContext for InMemorySpan {
     }
     fn record_event(&self, name: &str, attributes: SpanAttributes) {
         TelemetrySpan::add_event(self, name, attributes);
+    }
+    fn record_link(&self, link: SpanLink) {
+        TelemetrySpan::add_link(self, link);
     }
 
     fn metrics(&self) -> Option<MetricsRef> {

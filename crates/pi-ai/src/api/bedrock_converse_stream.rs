@@ -1120,6 +1120,7 @@ fn handle_item(item: &Value, model: &Model, output: &mut AssistantMessage, sende
                         thinking: String::new(),
                         thinking_signature: Some(String::new()),
                         redacted: None,
+                        ..Default::default()
                     }));
                     state.index.push(Some(block_index));
                     sender.push(AssistantMessageEvent::ThinkingStart { content_index: output.content.len() - 1, partial: output.clone() });
@@ -1256,6 +1257,9 @@ async fn run_stream(model: Model, context: TranscriptContext, options: StreamOpt
         let endpoint = config.endpoint.clone().unwrap_or_else(|| default_endpoint(&region));
         let model_id = input.get("modelId").and_then(Value::as_str).unwrap_or(&model.id).to_string();
         let url = url::Url::parse(&format!("{}/model/{}/converse-stream", endpoint.trim_end_matches('/'), escape_uri(&model_id)))?;
+        #[cfg(target_arch = "wasm32")]
+        let client = reqwest::Client::builder().build()?; // The host's `fetch` owns proxies and HTTP versions.
+        #[cfg(not(target_arch = "wasm32"))]
         let client = {
             let proxy = crate::utils::node_http_proxy::resolve_http_proxy_url_for_target(&model.base_url, options.env.as_ref())?;
             let mut builder = reqwest::Client::builder().no_proxy();
@@ -1319,7 +1323,7 @@ async fn run_stream(model: Model, context: TranscriptContext, options: StreamOpt
             on_response(ProviderResponse { status: response.status().as_u16(), headers: headers_to_record(response.headers()) }, model.clone()).await;
         }
         let mut reader = ConverseEventReader {
-            body: Box::pin(response.bytes_stream()),
+            body: Box::pin(crate::utils::wasm::assert_send(response.bytes_stream())),
             decoder: EventStreamDecoder::new(),
             queue: Default::default(),
             done: false,
@@ -1362,7 +1366,7 @@ async fn run_stream(model: Model, context: TranscriptContext, options: StreamOpt
 /// Stream a Bedrock Converse response.
 pub fn stream(model: &Model, context: &TranscriptContext, options: StreamOptions) -> AssistantMessageEventStream {
     let (sender, stream) = AssistantMessageEventStream::new();
-    tokio::spawn(run_stream(model.clone(), context.clone(), options, sender));
+    crate::utils::wasm::spawn(run_stream(model.clone(), context.clone(), options, sender));
     stream
 }
 

@@ -17,6 +17,8 @@ pub(super) struct MemoryBridge {
 }
 struct ObservedStorage {
     backend: Arc<dyn Storage>,
+    /// The concrete store behind `backend`, for memory stores (close state).
+    memory: Option<Arc<MemoryStorage>>,
     calls: Arc<AtomicU64>,
     commits: Arc<AtomicU64>,
     decorated: Arc<AtomicBool>,
@@ -165,12 +167,30 @@ impl Hub {
                 .store(true, Ordering::Release);
             return Ok(Box::pin(async { Ok(None) }));
         }
+        if method == "memory.closed" || method == "memory.setClosed" {
+            let id: u64 = field(&request, "memory")?;
+            let memory = self
+                .memory
+                .stores
+                .lock()
+                .get(&id)
+                .and_then(|store| store.memory.clone())
+                .ok_or_else(|| Error::message("Unknown native memory store"))?;
+            if method == "memory.setClosed" {
+                memory.set_closed(request["closed"].as_bool() == Some(true));
+                return Ok(Box::pin(async { Ok(None) }));
+            }
+            let closed = memory.is_closed();
+            return Ok(Box::pin(async move { Ok(Some(encode(&closed))) }));
+        }
         if method == "memory.new" {
             let id = self.next.fetch_add(1, Ordering::Relaxed);
+            let memory = Arc::new(MemoryStorage::new());
             self.memory.stores.lock().insert(
                 id,
                 Arc::new(ObservedStorage {
-                    backend: Arc::new(MemoryStorage::new()),
+                    backend: memory.clone(),
+                    memory: Some(memory),
                     calls: self.memory.calls.clone(),
                     commits: self.memory.commits.clone(),
                     decorated: Arc::new(AtomicBool::new(false)),
@@ -205,6 +225,7 @@ impl Hub {
                     id,
                     Arc::new(ObservedStorage {
                         backend: Arc::new(backend),
+                        memory: None,
                         calls: hub.memory.sqlite_calls.clone(),
                         commits: hub.memory.sqlite_commits.clone(),
                         decorated: Arc::new(AtomicBool::new(false)),

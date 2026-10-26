@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use rand::RngCore;
 use serde_json::{Map, Value, json};
-use tokio::net::TcpListener;
+use crate::utils::wasm::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 

@@ -219,7 +219,7 @@ async fn fetch_with_rate_limit_retry(
     let request_signal = signal.child_token();
     let budget_guard = budget.map(|deadline| {
         let token = request_signal.clone();
-        tokio::spawn(async move {
+        crate::utils::wasm::spawn(async move {
             tokio::time::sleep_until(deadline).await;
             token.cancel();
         })

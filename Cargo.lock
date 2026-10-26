@@ -323,6 +323,7 @@ dependencies = [
  "float16",
  "futures-concurrency",
  "futures-lite",
+ "getrandom 0.4.3",
  "hashbrown 0.17.1",
  "icu_calendar",
  "icu_normalizer",
@@ -351,6 +352,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "timezone_provider",
+ "web-time",
  "xsum",
 ]
 
@@ -3240,8 +3242,10 @@ dependencies = [
  "crc32fast",
  "dirs",
  "futures",
+ "getrandom 0.2.17",
  "hmac",
  "indexmap",
+ "js-sys",
  "once_cell",
  "parking_lot",
  "pi-json",
@@ -3263,6 +3267,8 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -3281,6 +3287,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -3355,12 +3362,15 @@ dependencies = [
 name = "pi-durable"
 version = "1.3.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "base64 0.22.1",
  "dirs",
  "futures",
  "icu_collator",
+ "ignore",
  "indexmap",
+ "js-sys",
  "libc",
  "notify",
  "parking_lot",
@@ -3381,6 +3391,9 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "winapi-util",
 ]
 
@@ -3391,6 +3404,33 @@ dependencies = [
  "pi-json",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pi-durable-jsrt"
+version = "1.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "boa_engine",
+ "futures",
+ "indexmap",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_span",
+ "parking_lot",
+ "pi-ai",
+ "pi-chord",
+ "pi-codemode",
+ "pi-durable",
+ "pi-json",
+ "pi-jsrt",
+ "pi-telemetry",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -3457,6 +3497,7 @@ dependencies = [
  "reqwest",
  "ripemd",
  "rsa",
+ "rusqlite",
  "rustls",
  "rustls-native-certs",
  "ruzstd",
@@ -4838,6 +4879,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
+ "js-sys",
  "libc",
  "num-conv",
  "num_threads",

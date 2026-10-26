@@ -368,7 +368,7 @@ pub async fn convert_partial(
         &usage,
     )
     .await?;
-    let mut entry = EntryDraft::new("pi.assistant");
+    let mut entry = EntryDraft::new(ASSISTANT_ENTRY.kind().clone());
     entry.model = Some(vec![message]);
     tx.append_entry(conversation, entry).await?;
     Ok(())

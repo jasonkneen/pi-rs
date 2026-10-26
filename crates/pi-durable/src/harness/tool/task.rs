@@ -126,7 +126,7 @@ async fn read_call(
             let entry = runtime.entry(*assistant, context).await?;
             let call = entry
                 .as_ref()
-                .filter(|entry| entry.kind.equals_str("pi.assistant"))
+                .filter(|entry| entry.kind == *ASSISTANT_ENTRY.kind())
                 .and_then(|entry| entry.model.as_ref())
                 .and_then(|messages| messages.first())
                 .filter(|message| message["role"].string_equals("assistant"))

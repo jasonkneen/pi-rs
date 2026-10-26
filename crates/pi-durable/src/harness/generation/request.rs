@@ -341,7 +341,7 @@ impl PartialWriter {
                 &inner.context,
             ),
         };
-        tokio::spawn(async move {
+        pi_ai::utils::wasm::spawn(async move {
             if let Err(error) = operation.await
                 && !inner.runtime.signal().aborted()
             {

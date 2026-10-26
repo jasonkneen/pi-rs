@@ -171,12 +171,12 @@ fn to_chat_messages(messages: &[Message], supports_images: bool) -> Vec<Value> {
                 for block in &assistant.content {
                     match block {
                         AssistantContent::Text(t) => {
-                            if !t.text.trim().is_empty() {
+                            if !t.is_blank() {
                                 parts.push(json!({ "type": "text", "text": sanitize_surrogates(&t.text) }));
                             }
                         }
                         AssistantContent::Thinking(t) => {
-                            if !t.thinking.trim().is_empty() {
+                            if !t.is_blank() {
                                 parts.push(json!({ "type": "thinking", "thinking": [{ "type": "text", "text": sanitize_surrogates(&t.thinking) }] }));
                             }
                         }
@@ -604,7 +604,7 @@ async fn request_mistral_stream(
         return Err(MistralHttpError { status_code: status.as_u16(), body, message }.into());
     }
     Ok(MistralEventReader {
-        body: Box::pin(response.bytes_stream()),
+        body: Box::pin(crate::utils::wasm::assert_send(response.bytes_stream())),
         buffer: String::new(),
         pending: Vec::new(),
         signal: options.signal.clone(),
@@ -868,7 +868,7 @@ async fn run_stream(model: Model, context: TranscriptContext, options: StreamOpt
 /// Stream responses from the native Mistral chat completions endpoint.
 pub fn stream(model: &Model, context: &TranscriptContext, options: StreamOptions) -> AssistantMessageEventStream {
     let (sender, stream) = AssistantMessageEventStream::new();
-    tokio::spawn(run_stream(model.clone(), context.clone(), options, sender));
+    crate::utils::wasm::spawn(run_stream(model.clone(), context.clone(), options, sender));
     stream
 }
 

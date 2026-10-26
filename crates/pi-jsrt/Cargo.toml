@@ -85,6 +85,7 @@ tokio-tungstenite.workspace = true
 h2 = "0.4"
 socket2 = { version = "0.6", features = ["all"] }
 http = "1"
+rusqlite.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

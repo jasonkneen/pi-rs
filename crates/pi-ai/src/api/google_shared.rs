@@ -223,7 +223,7 @@ pub fn convert_messages(model: &Model, context: &TranscriptContext) -> Vec<Value
                     match block {
                         AssistantContent::Text(text) => {
                             let signature = resolve_thought_signature(same, text.text_signature.as_deref());
-                            if text.text.trim().is_empty() && signature.is_none() {
+                            if text.is_blank() && signature.is_none() {
                                 continue;
                             }
                             let mut part = Map::new();
@@ -236,7 +236,7 @@ pub fn convert_messages(model: &Model, context: &TranscriptContext) -> Vec<Value
                         AssistantContent::Thinking(thinking) => {
                             if same {
                                 let signature = resolve_thought_signature(same, thinking.thinking_signature.as_deref());
-                                if thinking.thinking.trim().is_empty() && signature.is_none() {
+                                if thinking.is_blank() && signature.is_none() {
                                     continue;
                                 }
                                 let mut part = Map::new();
@@ -247,7 +247,7 @@ pub fn convert_messages(model: &Model, context: &TranscriptContext) -> Vec<Value
                                 }
                                 parts.push(Value::Object(part));
                             } else {
-                                if thinking.thinking.trim().is_empty() {
+                                if thinking.is_blank() {
                                     continue;
                                 }
                                 parts.push(json!({ "text": sanitize_surrogates(&thinking.thinking) }));
@@ -283,7 +283,8 @@ pub fn convert_messages(model: &Model, context: &TranscriptContext) -> Vec<Value
                 } else {
                     Vec::new()
                 };
-                let has_text = !text_result.trim().is_empty();
+                let removed = result.content.iter().filter_map(UserContentBlock::as_text).any(|t| t.lone_surrogates_removed);
+                let has_text = !crate::types::is_blank_text(&text_result, removed);
                 let has_images = !images.is_empty();
                 let multimodal = supports_multimodal_function_response(&model.id);
                 let response_value = if has_text {
@@ -1049,7 +1050,7 @@ impl GoogleClient {
             }
             anyhow::bail!("{message}");
         }
-        Ok(GoogleChunkReader::new(Box::pin(response.bytes_stream()), signal.cloned()))
+        Ok(GoogleChunkReader::new(Box::pin(crate::utils::wasm::assert_send(response.bytes_stream())), signal.cloned()))
     }
 }
 

@@ -21,7 +21,7 @@ use crate::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, CacheRetention, ConstrainedSamplingConfig, ImageContent,
     JsonSchemaStrictness, Message, Model, ProviderEnv, ProviderHeaders, ProviderResponse, StopReason, StreamOptions,
     TextContent, ThinkingContent, ThinkingLevel, Tool, ToolCall, ToolResultMessage, TranscriptContext,
-    UserContent, UserContentBlock,
+    UserContent, UserContentBlock, is_blank_text,
 };
 use crate::utils::diagnostics::{AssistantMessageDiagnostic, DiagnosticErrorInfo, append_assistant_message_diagnostic};
 use crate::utils::error_body::{ProviderHttpError, SdkErrorStyle};
@@ -413,7 +413,7 @@ fn convert_messages(
             }
             Message::User(user) => match &user.content {
                 UserContent::Text(text) => {
-                    if !text.trim().is_empty() {
+                    if !is_blank_text(text, user.lone_surrogates_removed) {
                         params.push(json!({ "role": "user", "content": text }));
                     }
                 }
@@ -440,7 +440,7 @@ fn convert_messages(
                 for block in &assistant.content {
                     match block {
                         AssistantContent::Text(t) => {
-                            if t.text.trim().is_empty() {
+                            if t.is_blank() {
                                 continue;
                             }
                             blocks.push(json!({ "type": "text", "text": t.text }));
@@ -452,7 +452,7 @@ fn convert_messages(
                             }
                             let signature = t.thinking_signature.clone().unwrap_or_default();
                             let has_signature = !signature.trim().is_empty();
-                            if t.thinking.trim().is_empty() && !has_signature {
+                            if t.is_blank() && !has_signature {
                                 continue;
                             }
                             if !has_signature {
@@ -1129,6 +1129,7 @@ async fn run_stream(
                                     block.get("signature").and_then(Value::as_str).unwrap_or_default().to_string(),
                                 ),
                                 redacted: None,
+                                ..Default::default()
                             }));
                             meta.push(BlockMeta { index, partial_json: String::new() });
                             sender.push(AssistantMessageEvent::ThinkingStart {
@@ -1141,6 +1142,7 @@ async fn run_stream(
                                 thinking: "[Reasoning redacted]".to_string(),
                                 thinking_signature: block.get("data").and_then(Value::as_str).map(str::to_string),
                                 redacted: Some(true),
+                                ..Default::default()
                             }));
                             meta.push(BlockMeta { index, partial_json: String::new() });
                             sender.push(AssistantMessageEvent::ThinkingStart {
@@ -1347,7 +1349,7 @@ fn error_message_of(error: &anyhow::Error) -> String {
 /// Stream an Anthropic Messages response.
 pub fn stream(model: &Model, context: &TranscriptContext, options: StreamOptions) -> AssistantMessageEventStream {
     let (sender, stream) = AssistantMessageEventStream::new();
-    tokio::spawn(run_stream(model.clone(), context.clone(), options, sender));
+    crate::utils::wasm::spawn(run_stream(model.clone(), context.clone(), options, sender));
     stream
 }
 

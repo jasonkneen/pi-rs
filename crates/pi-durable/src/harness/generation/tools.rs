@@ -17,7 +17,7 @@ pub(super) async fn read_calls(
     let entry = runtime.entry(assistant, context).await?;
     let message = entry
         .as_ref()
-        .filter(|entry| entry.kind.equals_str("pi.assistant"))
+        .filter(|entry| entry.kind == *ASSISTANT_ENTRY.kind())
         .and_then(|entry| entry.model.as_ref())
         .and_then(|model| model.first());
     let calls = message
@@ -267,7 +267,7 @@ async fn finish_tool_round(
                 let now = current.now()?;
                 if terminate || handoff.is_some() {
                     if let Some(handoff) = handoff {
-                        let mut entry = EntryDraft::new("pi.reset");
+                        let mut entry = EntryDraft::new(RESET_ENTRY.kind().clone());
                         entry.head = Some(EntryHead::ThisEntry);
                         let mut message = wire::object();
                         wire::put(&mut message, "role", &"user");

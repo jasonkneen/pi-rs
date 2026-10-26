@@ -84,7 +84,8 @@ fn convert_tool_result_output(model: &Model, content: &[UserContentBlock]) -> Va
         .collect::<Vec<_>>()
         .join("\n");
     let images: Vec<&ImageContent> = content.iter().filter_map(|c| c.as_image()).collect();
-    let has_text = !text_result.trim().is_empty();
+    let removed = content.iter().filter_map(|c| c.as_text()).any(|t| t.lone_surrogates_removed);
+    let has_text = !crate::types::is_blank_text(&text_result, removed);
     if images.is_empty() || !model.supports_images() {
         let text = if has_text {
             text_result

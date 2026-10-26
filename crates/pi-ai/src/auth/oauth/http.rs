@@ -193,7 +193,7 @@ pub fn current_oauth_fetch() -> OAuthFetch {
 /// The reqwest-backed transport (honors the proxy environment).
 pub fn default_oauth_fetch() -> OAuthFetch {
     Arc::new(|request: OAuthHttpRequest| {
-        Box::pin(async move {
+        crate::utils::wasm::boxed(async move {
             let client = client_for(&request.url, None)?;
             let method = reqwest::Method::from_bytes(request.method.as_bytes())?;
             let mut builder = client.request(method, &request.url);

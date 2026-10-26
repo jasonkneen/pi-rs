@@ -1,10 +1,14 @@
 use crate::{Context, Result, types::*};
 use std::{future::Future, pin::Pin};
+#[cfg(any(not(target_arch = "wasm32"), feature = "indexeddb"))]
+pub mod indexeddb;
 pub mod jsonl;
 pub(crate) mod line;
 pub mod memory;
 pub mod scan;
 pub mod sqlite;
+#[cfg(any(not(target_arch = "wasm32"), feature = "indexeddb"))]
+pub use indexeddb::{IndexedDbStorage, MemoryIdbFactory};
 pub use jsonl::{JsonlStorage, JsonlStorageOptions};
 pub use memory::{MemoryStorage, PreparedMemoryCommit};
 pub use sqlite::{SqliteStorage, SqliteStorageOptions};

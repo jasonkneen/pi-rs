@@ -23,8 +23,23 @@ enum Command {
 #[derive(Clone)]
 struct Worker {
     sender: mpsc::Sender<Command>,
+    connection: Arc<Mutex<Option<Connection>>>,
 }
 impl Worker {
+    /// Run on the caller's thread. Only statements of an open transaction come here: it already
+    /// holds the write lock, so nothing waits on the busy handler, and the queue barrier admits no
+    /// other work. A round trip to the worker per statement dominates a small commit's latency.
+    fn inline<T>(
+        &self,
+        operation: impl FnOnce(&mut Connection) -> SqliteResult<T>,
+    ) -> SqliteResult<T> {
+        let mut connection = self.connection.lock();
+        let connection = connection
+            .as_mut()
+            .ok_or_else(|| SqliteError::new("database is not open"))?;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(connection)))
+            .unwrap_or_else(|panic| Err(panic_error(panic)))
+    }
     fn call<T, F>(&self, operation: F) -> SqliteFuture<T>
     where
         T: Send + 'static,
@@ -84,6 +99,8 @@ pub async fn open_native_sqlite_database(
     let path = path.as_ref().to_owned();
     let (sender, receiver) = mpsc::channel();
     let (opened, ready) = tokio::sync::oneshot::channel();
+    let shared = Arc::new(Mutex::new(None::<Connection>));
+    let connection_slot = shared.clone();
     std::thread::Builder::new()
         .name("pi-sqlite".into())
         .spawn(move || {
@@ -108,20 +125,28 @@ pub async fn open_native_sqlite_database(
                 )?;
                 Ok(connection)
             })();
-            let mut connection = match connection {
+            match connection {
                 Ok(connection) => {
+                    *connection_slot.lock() = Some(connection);
                     let _ = opened.send(Ok(()));
-                    connection
                 }
                 Err(error) => {
                     let _ = opened.send(Err(error));
                     return;
                 }
-            };
+            }
             while let Ok(command) = receiver.recv() {
                 match command {
-                    Command::Work(work) => work(&mut connection),
+                    Command::Work(work) => {
+                        if let Some(connection) = connection_slot.lock().as_mut() {
+                            work(connection);
+                        }
+                    }
                     Command::Close(done) => {
+                        let Some(connection) = connection_slot.lock().take() else {
+                            let _ = done.send(Ok(()));
+                            return;
+                        };
                         connection.flush_prepared_statement_cache();
                         let checkpoint = connection
                             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -140,7 +165,10 @@ pub async fn open_native_sqlite_database(
         .await
         .map_err(|_| SqliteError::new("SQLite worker ended while opening"))??;
     Ok(NativeSqliteDatabase {
-        worker: Worker { sender },
+        worker: Worker {
+            sender,
+            connection: shared,
+        },
         queue: Arc::default(),
         closed: Arc::new(AtomicBool::new(false)),
     })
@@ -211,6 +239,10 @@ impl Executor {
                     "SQLite transaction handle is no longer active",
                 ))
             });
+        }
+        if active.is_some() {
+            let result = self.worker.inline(operation);
+            return Box::pin(async move { result });
         }
         self.worker.call(operation)
     }
@@ -327,9 +359,7 @@ impl SqliteDatabase for NativeSqliteDatabase {
                     .unwrap_or_else(|panic| Err(panic_error(panic)));
                 *active.lock() = false;
                 let result = match result {
-                    Ok(value) => match worker
-                        .call(|c| c.execute_batch("COMMIT").map_err(Into::into))
-                        .await
+                    Ok(value) => match worker.inline(|c| c.execute_batch("COMMIT").map_err(Into::into))
                     {
                         Ok(()) => Ok(value),
                         Err(error) => Err(error),

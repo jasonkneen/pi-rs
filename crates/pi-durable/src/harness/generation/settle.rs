@@ -23,7 +23,7 @@ pub(super) async fn append_assistant(
         &usage,
     )
     .await?;
-    let mut entry = EntryDraft::new("pi.assistant");
+    let mut entry = EntryDraft::new(ASSISTANT_ENTRY.kind().clone());
     entry.model = Some(vec![message.copy_json()?.into_value()]);
     tx.append_entry(conversation, entry).await
 }

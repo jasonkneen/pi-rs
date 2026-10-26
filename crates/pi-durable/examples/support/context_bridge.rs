@@ -1,6 +1,6 @@
 use super::*;
 use pi_durable::harness::context::{self, ContextBounds};
-fn encode_view(view: &context::ContextView) -> JsonValue {
+pub(super) fn encode_view(view: &context::ContextView) -> JsonValue {
     // JSON alone loses aliasing. Preserve native Arc identity across the two
     // public message arrays, including equal messages from distinct entries.
     let positions = view

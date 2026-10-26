@@ -11,11 +11,17 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        Arc, OnceLock, Weak,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll},
 };
+
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(feature = "cloudflare", feature = "indexeddb")
+)))]
+use std::sync::OnceLock;
 
 type JobFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 thread_local! {
@@ -25,6 +31,10 @@ thread_local! {
 pub(crate) struct Executor(Arc<Inner>);
 struct Inner {
     state: Mutex<State>,
+    #[cfg(not(all(
+        target_arch = "wasm32",
+        any(feature = "cloudflare", feature = "indexeddb")
+    )))]
     runtime: OnceLock<tokio::runtime::Handle>,
     changed: tokio::sync::Notify,
 }
@@ -43,6 +53,10 @@ impl Default for Executor {
     fn default() -> Self {
         Self(Arc::new(Inner {
             state: Mutex::new(State::default()),
+            #[cfg(not(all(
+                target_arch = "wasm32",
+                any(feature = "cloudflare", feature = "indexeddb")
+            )))]
             runtime: OnceLock::new(),
             changed: tokio::sync::Notify::new(),
         }))
@@ -50,6 +64,10 @@ impl Default for Executor {
 }
 impl Executor {
     pub fn spawn(&self, operation: impl Future<Output = ()> + Send + 'static) {
+        #[cfg(not(all(
+            target_arch = "wasm32",
+            any(feature = "cloudflare", feature = "indexeddb")
+        )))]
         self.0.runtime.get_or_init(tokio::runtime::Handle::current);
         let job = Arc::new(Job {
             executor: Arc::downgrade(&self.0),
@@ -86,11 +104,22 @@ impl Executor {
                 completed: false,
                 active: HashMap::new(),
             };
+            let run = async move { executor.run(guard).await };
+            #[cfg(not(all(
+                target_arch = "wasm32",
+                any(feature = "cloudflare", feature = "indexeddb")
+            )))]
             self.0
                 .runtime
                 .get()
                 .expect("executor has a runtime")
-                .spawn(async move { executor.run(guard).await });
+                .spawn(run);
+            // Workers and browsers have no tokio runtime: the JavaScript microtask queue drives the loop.
+            #[cfg(all(
+                target_arch = "wasm32",
+                any(feature = "cloudflare", feature = "indexeddb")
+            ))]
+            wasm_bindgen_futures::spawn_local(run);
         }
     }
     async fn run(&self, mut guard: RunGuard) {
@@ -190,11 +219,35 @@ impl ArcWake for Job {
         job.schedule();
     }
 }
+/// Run a task independent of any Session line: tokio natively, the microtask queue on Workers and browsers.
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(feature = "cloudflare", feature = "indexeddb")
+)))]
+pub(crate) fn detached(task: impl Future<Output = ()> + Send + 'static) {
+    tokio::spawn(task);
+}
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "cloudflare", feature = "indexeddb")
+))]
+pub(crate) fn detached(task: impl Future<Output = ()> + Send + 'static) {
+    wasm_bindgen_futures::spawn_local(task);
+}
 pub(crate) fn spawn(operation: impl Future<Output = ()> + Send + 'static) {
     match CURRENT.with(|current| current.borrow().clone()) {
         Some(executor) => executor.spawn(operation),
         None => {
+            #[cfg(not(all(
+                target_arch = "wasm32",
+                any(feature = "cloudflare", feature = "indexeddb")
+            )))]
             tokio::spawn(operation);
+            #[cfg(all(
+                target_arch = "wasm32",
+                any(feature = "cloudflare", feature = "indexeddb")
+            ))]
+            wasm_bindgen_futures::spawn_local(operation);
         }
     }
 }

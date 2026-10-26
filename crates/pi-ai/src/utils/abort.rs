@@ -73,7 +73,7 @@ pub fn combine_abort_signals(signals: &[Option<CancellationToken>]) -> Option<Ca
                 return Some(combined);
             }
             let target = combined.clone();
-            tokio::spawn(async move {
+            crate::utils::wasm::spawn(async move {
                 let waits = active.iter().map(|s| Box::pin(s.cancelled())).collect::<Vec<_>>();
                 tokio::select! {
                     _ = futures::future::select_all(waits) => target.cancel(),

@@ -704,6 +704,8 @@ async fn skips_project_resources_when_project_is_not_trusted() {
 
 #[tokio::test]
 async fn extend_resources_applies_extension_metadata() {
+    // The real ~/.agents/skills would add unrelated skill diagnostics.
+    let _home = crate::core::package_manager::IsolatedHome::new();
     let dirs = Dirs::new();
     let extra_skill_dir = node_join(&[&dirs.temp_dir, "extra skills", "extra-skill"]);
     let skill_path = node_join(&[&extra_skill_dir, "SKILL.md"]);

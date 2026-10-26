@@ -3372,6 +3372,7 @@ impl AgentSession {
                 messages.push(AgentMessage::User(UserMessage {
                     content: UserContent::Blocks(content),
                     timestamp: now_ms(),
+                    ..Default::default()
                 }));
             }
         }
@@ -3841,6 +3842,7 @@ impl AgentSession {
         UserMessage {
             content: UserContent::Blocks(content),
             timestamp: now_ms(),
+            ..Default::default()
         }
     }
 

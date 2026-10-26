@@ -389,6 +389,10 @@ pub fn number_to_string(value: f64) -> String {
     if value == 0.0 {
         return "0".to_string();
     }
+    // Integers below 2^53 print as plain digits; skip the shortest-float machinery for them.
+    if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {
+        return (value as i64).to_string();
+    }
     let negative = value < 0.0;
     // Rust's `{:e}` prints the shortest round-tripping digits, like ECMAScript's Number::toString.
     let formatted = format!("{:e}", value.abs());

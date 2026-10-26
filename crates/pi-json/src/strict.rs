@@ -206,7 +206,27 @@ impl From<usize> for Value {
 
 fn quote(value: &JsonString, out: &mut String) {
     out.push('"');
-    for character in char::decode_utf16(value.0.iter().copied()) {
+    let units = &value.0;
+    out.reserve(units.len());
+    let mut at = 0;
+    while at < units.len() {
+        // A run of printable ASCII needs no escape and no UTF-16 decoding.
+        let start = at;
+        while at < units.len() && matches!(units[at], 0x20..=0x7e) && units[at] != 0x22 && units[at] != 0x5c {
+            at += 1;
+        }
+        out.extend(units[start..at].iter().map(|unit| *unit as u8 as char));
+        if at == units.len() {
+            break;
+        }
+        let window = &units[at..units.len().min(at + 2)];
+        let Some(character) = char::decode_utf16(window.iter().copied()).next() else {
+            break;
+        };
+        at += match character {
+            Ok(c) => c.len_utf16(),
+            Err(_) => 1,
+        };
         match character {
             Ok('"') => out.push_str("\\\""),
             Ok('\\') => out.push_str("\\\\"),
@@ -246,7 +266,20 @@ pub fn object_entries(map: &Map) -> impl Iterator<Item = (&JsonString, &Value)> 
         .chain(other)
 }
 pub fn stringify(value: &Value) -> String {
-    fn write(value: &Value, out: &mut String) {
+    stringify_pretty(value, "")
+}
+/// `JSON.stringify(value, null, indent)`: ECMAScript key order and `\uXXXX`
+/// escapes for unpaired UTF-16 units.
+pub fn stringify_pretty(value: &Value, indent: &str) -> String {
+    fn newline(out: &mut String, indent: &str, depth: usize) {
+        if !indent.is_empty() {
+            out.push('\n');
+            for _ in 0..depth {
+                out.push_str(indent);
+            }
+        }
+    }
+    fn write(value: &Value, indent: &str, depth: usize, out: &mut String) {
         match value {
             Value::Null => out.push_str("null"),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -254,32 +287,41 @@ pub fn stringify(value: &Value) -> String {
                 n.as_f64().expect("finite JSON number"),
             )),
             Value::String(s) => quote(s, out),
+            Value::Array(a) if a.is_empty() => out.push_str("[]"),
             Value::Array(a) => {
                 out.push('[');
                 for (index, item) in a.iter().enumerate() {
                     if index > 0 {
                         out.push(',');
                     }
-                    write(item, out);
+                    newline(out, indent, depth + 1);
+                    write(item, indent, depth + 1, out);
                 }
+                newline(out, indent, depth);
                 out.push(']');
             }
+            Value::Object(m) if m.is_empty() => out.push_str("{}"),
             Value::Object(m) => {
                 out.push('{');
                 for (i, (key, value)) in object_entries(m).enumerate() {
                     if i > 0 {
                         out.push(',');
                     }
+                    newline(out, indent, depth + 1);
                     quote(key, out);
                     out.push(':');
-                    write(value, out);
+                    if !indent.is_empty() {
+                        out.push(' ');
+                    }
+                    write(value, indent, depth + 1, out);
                 }
+                newline(out, indent, depth);
                 out.push('}');
             }
         }
     }
     let mut out = String::new();
-    write(value, &mut out);
+    write(value, indent, 0, &mut out);
     out
 }
 
@@ -385,6 +427,21 @@ pub fn parse(input: &str) -> Result<Value, String> {
                         });
                     }
                     Some(b) if b < 32 => return Err(self.error()),
+                    Some(b) if b < 0x80 => {
+                        // A run of plain ASCII needs no per-character decoding.
+                        let bytes = self.input.as_bytes();
+                        let start = self.at;
+                        let mut end = start + 1;
+                        while end < bytes.len()
+                            && (0x20..0x80).contains(&bytes[end])
+                            && bytes[end] != b'"'
+                            && bytes[end] != b'\\'
+                        {
+                            end += 1;
+                        }
+                        units.extend(bytes[start..end].iter().map(|byte| u16::from(*byte)));
+                        self.at = end;
+                    }
                     Some(_) => {
                         let c = self.input[self.at..]
                             .chars()

@@ -614,7 +614,7 @@ impl FauxCore {
         let this = self.clone();
         let model = model.clone();
         let context = context.clone();
-        tokio::spawn(async move {
+        crate::utils::wasm::spawn(async move {
             let result: anyhow::Result<()> = async {
                 if let Some(on_response) = &options.on_response {
                     on_response(ProviderResponse { status: 200, headers: Default::default() }, model.clone()).await;
@@ -686,7 +686,7 @@ impl FauxCore {
         let this = self.clone();
         let model = model.clone();
         let handle = handle.clone();
-        tokio::spawn(async move {
+        crate::utils::wasm::spawn(async move {
             let result: anyhow::Result<()> = async {
                 if let Some(on_response) = &options.on_response {
                     on_response(ProviderResponse { status: 200, headers: Default::default() }, model.clone()).await;

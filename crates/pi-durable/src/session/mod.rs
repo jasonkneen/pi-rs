@@ -81,6 +81,26 @@ pub enum SessionReportKind {
     Timer,
 }
 pub type SessionReport = Arc<dyn Fn(Error, SessionReportKind, Option<Context>) + Send + Sync>;
+static DEFAULT_DOCUMENT_RETENTION_BITS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0x4122_4F80_0000_0000); // 600_000.0
+/// The built-in document retention for sessions that leave it unset: ten minutes.
+pub const BUILT_IN_DOCUMENT_RETENTION_MS: f64 = 600_000.0;
+/// Process-wide default of how long an unobserved loaded document stays in memory, in milliseconds
+/// (`0` drops it right after use, `Infinity` keeps it). A session reads it when it opens with no usable
+/// retention of its own, as upstream's `setDefaultDocumentRetention` does; sessions already open keep theirs.
+/// A value that is not a number of milliseconds, `0` or more, restores the built-in default.
+pub fn set_default_document_retention(ms: f64) {
+    let ms = if ms.is_nan() || ms < 0.0 {
+        BUILT_IN_DOCUMENT_RETENTION_MS
+    } else {
+        ms
+    };
+    DEFAULT_DOCUMENT_RETENTION_BITS.store(ms.to_bits(), std::sync::atomic::Ordering::Release);
+}
+/// The current process-wide document retention default.
+pub fn default_document_retention() -> f64 {
+    f64::from_bits(DEFAULT_DOCUMENT_RETENTION_BITS.load(std::sync::atomic::Ordering::Acquire))
+}
 pub type DocumentRetentionReader = Arc<dyn Fn() -> Result<Option<f64>> + Send + Sync>;
 #[derive(Clone)]
 pub struct SessionOptions {
@@ -98,7 +118,7 @@ impl Default for SessionOptions {
     fn default() -> Self {
         Self {
             now: Arc::new(wall_now),
-            document_retention_ms: 600_000.0,
+            document_retention_ms: default_document_retention(),
             document_retention_reader: None,
             set_timer: None,
             report: Arc::new(|_| {}),
@@ -178,7 +198,7 @@ pub struct CacheSizes {
 impl Session {
     pub fn new(storage: Arc<dyn Storage>, mut options: SessionOptions) -> Self {
         if options.document_retention_ms.is_nan() || options.document_retention_ms < 0.0 {
-            options.document_retention_ms = 600_000.0;
+            options.document_retention_ms = default_document_retention();
         }
         let guard = GuardedStorage::new(storage);
         let timer_report = options.report.clone();
@@ -340,12 +360,18 @@ impl Session {
         let session = self.clone();
         self.spawn(async move {
             previous.await;
-            let result = std::panic::AssertUnwindSafe(async { callback(session).await })
+            let result = std::panic::AssertUnwindSafe(async { callback(session.clone()).await })
                 .catch_unwind()
                 .await
                 .unwrap_or_else(|p| Err(panic_error(p)));
             let _ = send.send(result);
-            let _ = done.send(());
+            // Upstream's tail settles one reaction after the job's result, so the
+            // caller resumes before the next line job starts. A job admitted while
+            // this one ran may already wait unpolled ahead of the woken caller, so
+            // release it from a fresh job queued behind that caller.
+            session.spawn(async move {
+                let _ = done.send(());
+            });
         });
         Box::pin(async move {
             receive
@@ -1320,7 +1346,7 @@ impl Session {
             }
         }
         let session = self.clone();
-        tokio::spawn(async move {
+        executor::detached(async move {
             if let Some(hook) = &session.inner.options.before_close {
                 let result = std::panic::AssertUnwindSafe(async { hook(session.clone()).await })
                     .catch_unwind()

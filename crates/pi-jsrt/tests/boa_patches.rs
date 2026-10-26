@@ -231,3 +231,58 @@ async fn lazy_globals_survive_repeated_access_from_one_site() {
         json!([false, false, false, false, "function", "object", "function", "object", "function", "object"])
     );
 }
+
+/// `ArraySetLength` truncates when `splice` shrinks an array a coercion grew (Chord tracker test).
+#[tokio::test]
+async fn splice_truncates_elements_added_by_a_coercion() {
+    let rt = JsRuntime::new(RuntimeOptions::default()).unwrap();
+    let value = rt
+        .eval(
+            r#"(() => {
+        const values = [1, 2, 3];
+        const removed = values.splice({ valueOf() { values.push(4); return 1; } }, 1, 9);
+        return { values, keys: Object.keys(values), length: values.length, removed };
+    })()"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        value,
+        json!({ "values": [1, 9, 3], "keys": ["0", "1", "2"], "length": 3, "removed": [2] })
+    );
+}
+
+/// A dead persistent register from `for (let …)` kept a temporary alive across `await`
+/// (Chord retention.worker.ts `obsolete-revisions`).
+#[tokio::test]
+async fn for_let_loop_does_not_keep_a_dead_temporary_alive_across_await() {
+    let rt = JsRuntime::new(RuntimeOptions {
+        expose_gc: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let value = rt
+        .eval(
+            r#"(async () => {
+        async function collect(ref) {
+            for (let attempt = 0; attempt < 10; attempt++) {
+                await null;
+                gc();
+                if (ref.deref() === undefined) return "freed";
+            }
+            return "retained";
+        }
+        async function run() {
+            const t = { value: { rows: [1, 2, 3] } };
+            const ref = new WeakRef(t.value.rows);
+            for (let i = 0; i < 3; i++) {}
+            t.value = null;
+            return await collect(ref);
+        }
+        return await run();
+    })()"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, json!("freed"));
+}

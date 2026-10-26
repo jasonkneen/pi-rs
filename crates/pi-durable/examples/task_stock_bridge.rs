@@ -170,8 +170,11 @@ enum Pending {
     Async(tokio::sync::oneshot::Sender<Result<Option<JsonValue>>>),
     Sync(std::sync::mpsc::Sender<Result<Option<JsonValue>>>),
 }
-struct Hub {
-    output: Mutex<std::io::Stdout>,
+/// Where the Hub writes its frames (one strict-JSON text per frame): stdout for the stock
+/// process, an in-process queue for the embedded runtime (`pi-durable-jsrt`).
+pub(crate) type Output = Box<dyn FnMut(&str) + Send>;
+pub(crate) struct Hub {
+    output: Mutex<Output>,
     next: AtomicU64,
     pending: Mutex<HashMap<u64, Pending>>,
     host_pending: Mutex<HashSet<u64>>,
@@ -225,9 +228,9 @@ struct Hub {
 }
 impl Hub {
     fn emit(&self, value: JsonValue) {
+        let line = value.to_string();
         let mut output = self.output.lock();
-        writeln!(output, "{value}").unwrap();
-        output.flush().unwrap();
+        (*output)(&line);
         drop(output);
         self.changed.notify_waiters();
     }
@@ -1092,11 +1095,17 @@ impl Hub {
             }
             "runtimeContext" => {
                 self.context_reads.fetch_add(1, Ordering::Relaxed);
-                mapped(self.runtime(&request)?.context(
+                let read = self.runtime(&request)?.context(
                     field(&request, "conversation")?,
                     field(&request, "at")?,
                     &context,
-                ))
+                );
+                // `aliased`: keep message identity across `messages` and `contributions`.
+                if request["aliased"].as_bool() == Some(true) {
+                    Box::pin(async move { Ok(Some(context_bridge::encode_view(&read.await?))) })
+                } else {
+                    mapped(read)
+                }
             }
             "conversationContext" => {
                 self.context_reads.fetch_add(1, Ordering::Relaxed);
@@ -1107,7 +1116,12 @@ impl Hub {
                     .get(&(harness, field(&request, "conversation")?))
                     .cloned()
                     .ok_or_else(|| Error::message("Unknown conversation handle"))?;
-                mapped(conversation.context(field(&request, "at")?, &context))
+                let read = conversation.context(field(&request, "at")?, &context);
+                if request["aliased"].as_bool() == Some(true) {
+                    Box::pin(async move { Ok(Some(context_bridge::encode_view(&read.await?))) })
+                } else {
+                    mapped(read)
+                }
             }
             "phase.enter" => {
                 let active = !self.runtime(&request)?.signal().aborted();
@@ -1668,8 +1682,29 @@ async fn main() {
         );
         return;
     }
-    let hub = Arc::new(Hub {
-        output: Mutex::new(std::io::stdout()),
+    let hub = new_hub(Box::new(|line: &str| {
+        let mut output = std::io::stdout().lock();
+        writeln!(output, "{line}").unwrap();
+        output.flush().unwrap();
+    }));
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let (send, lane) = spawn_lane(&hub, &runtime);
+        for line in std::io::stdin().lock().lines() {
+            let value: JsonValue = serde_json::from_str(&line.unwrap()).unwrap();
+            receive(&hub, &runtime, &send, value);
+        }
+        close_input(&hub);
+        drop(send);
+        lane.join().unwrap();
+    })
+    .await
+    .unwrap();
+}
+/// A Hub writing its frames to `output`.
+pub(crate) fn new_hub(output: Output) -> Arc<Hub> {
+    Arc::new(Hub {
+        output: Mutex::new(output),
         next: AtomicU64::new(1_000_000),
         pending: Mutex::new(HashMap::new()),
         host_pending: Mutex::new(HashSet::new()),
@@ -1718,154 +1753,159 @@ async fn main() {
         documents: document_bridge::DocumentBridge::default(),
         submissions: submission_bridge::SubmissionBridge::default(),
         inspections: AtomicU64::new(0),
-    });
-    let runtime = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
-        let (send, receive) = std::sync::mpsc::channel::<Work>();
-        let admission = hub.clone();
-        let handle = runtime.clone();
-        let lane = std::thread::spawn(move || {
-            let _entered = handle.enter();
-            for work in receive {
-                match work {
-                    Work::Request(value, context) => {
-                        begin_request(admission.clone(), &handle, value, context)
-                    }
-                    Work::Reply(value) => admission.response(value),
-                    Work::Adopt(id, seq) => {
-                        let adopt = admission.adoptions.lock().remove(&id);
-                        if let Some(adopt) = adopt {
-                            adopt(seq);
-                        }
-                    }
-                    Work::Release(range) => {
-                        admission.ranges.lock().remove(&range);
-                    }
-                }
-            }
-        });
-        for line in std::io::stdin().lock().lines() {
-            let value: JsonValue = serde_json::from_str(&line.unwrap()).unwrap();
-            match value["type"].to_utf8().as_deref() {
-                Some("codemode.vmEvent") => {
-                    hub.codemode_event(&value).unwrap();
-                    continue;
-                }
-                Some("models.event") => {
-                    hub.model_event(&value).unwrap();
-                    continue;
-                }
-                Some("callback.result") => {
-                    let id = field::<u64>(&value, "id").unwrap();
-                    let synchronous = matches!(hub.pending.lock().get(&id), Some(Pending::Sync(_)));
-                    if synchronous {
-                        hub.response(value);
-                    } else {
-                        send.send(Work::Reply(value)).unwrap();
-                    }
-                    continue;
-                }
-                Some("context.release") => {
-                    send.send(Work::Release(field(&value, "range").unwrap()))
-                        .unwrap();
-                    continue;
-                }
-                Some("storage.adopt") => {
-                    send.send(Work::Adopt(
-                        field(&value, "id").unwrap(),
-                        field(&value, "seq").unwrap(),
-                    ))
-                    .unwrap();
-                    continue;
-                }
-                Some("abort") => {
-                    if let Some(controller) = hub
-                        .contexts
-                        .lock()
-                        .get(&field::<u64>(&value, "id").unwrap())
-                    {
-                        controller.abort_with_reason(SignalReason::Error(AbortError::new(
-                            value["message"].to_utf8().unwrap(),
-                        )));
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-            let id = field::<u64>(&value, "id").unwrap();
-            let context = hub.context(id);
-            if let Some(message) = value["abortInitially"].to_utf8() {
-                hub.contexts
-                    .lock()
-                    .get(&id)
-                    .unwrap()
-                    .abort_with_reason(SignalReason::Error(AbortError::new(message)));
-            }
-            if value["method"].to_utf8().as_deref() == Some("close")
-                && value["admit"].as_bool() == Some(true)
-                && value["reentrant"].as_bool() == Some(true)
-            {
-                let (hub, runtime) = (hub.clone(), runtime.clone());
-                runtime
-                    .clone()
-                    .spawn_blocking(move || begin_request(hub, &runtime, value, context));
-                continue;
-            }
-            // Detaching a document watch reads the host clock synchronously.
-            // Keep stdin available to receive that callback's reply.
-            if matches!(
-                value["method"].to_utf8().as_deref(),
-                Some("graph.stop" | "graph.cancel" | "storage.adopt")
-            ) {
-                let (hub, runtime) = (hub.clone(), runtime.clone());
-                runtime
-                    .clone()
-                    .spawn_blocking(move || begin_request(hub, &runtime, value, context));
-                continue;
-            }
-            // Registry operations are independent of the Session admission
-            // line and may be called by a synchronous host callback on it.
-            if value["method"].to_utf8().is_some_and(|method| {
-                method.starts_with("registry.")
-                    || method == "runtimeRegistry"
-                    || method == "runtimeTimer"
-                    || method == "hostTimerFire"
-                    || method == "runtimeDisarmTimer"
-                    || method == "runtimeSettings"
-                    || method == "runtimeNow"
-                    || method == "runtimeReport"
-                    || (method.starts_with("graph.")
-                        && method != "graph.watch"
-                        && method != "graph.turn")
-            }) {
-                begin_request(hub.clone(), &runtime, value, context);
-            } else {
-                send.send(Work::Request(value, context)).unwrap();
-            }
-        }
-        // Unblock callbacks before joining admission when the host disappears.
-        {
-            let mut pending = hub.pending.lock();
-            hub.input_closed.store(true, Ordering::Release);
-            for (_, waiter) in pending.drain() {
-                let error = Err(Error::message("Test transport is closed"));
-                match waiter {
-                    Pending::Sync(send) => {
-                        let _ = send.send(error);
-                    }
-                    Pending::Async(send) => {
-                        let _ = send.send(error);
-                    }
-                }
-            }
-        }
-        drop(send);
-        lane.join().unwrap();
     })
-    .await
-    .unwrap();
 }
-enum Work {
+/// Start the admission lane: requests that must keep wire order, replies and adoptions.
+pub(crate) fn spawn_lane(
+    hub: &Arc<Hub>,
+    runtime: &tokio::runtime::Handle,
+) -> (std::sync::mpsc::Sender<Work>, std::thread::JoinHandle<()>) {
+    let (send, receive) = std::sync::mpsc::channel::<Work>();
+    let admission = hub.clone();
+    let handle = runtime.clone();
+    let lane = std::thread::spawn(move || {
+        let _entered = handle.enter();
+        for work in receive {
+            match work {
+                Work::Request(value, context) => {
+                    begin_request(admission.clone(), &handle, value, context)
+                }
+                Work::Reply(value) => admission.response(value),
+                Work::Adopt(id, seq) => {
+                    let adopt = admission.adoptions.lock().remove(&id);
+                    if let Some(adopt) = adopt {
+                        adopt(seq);
+                    }
+                }
+                Work::Release(range) => {
+                    admission.ranges.lock().remove(&range);
+                }
+            }
+        }
+    });
+    (send, lane)
+}
+/// Route one frame from the host (a request, a callback reply, or a control frame).
+pub(crate) fn receive(
+    hub: &Arc<Hub>,
+    runtime: &tokio::runtime::Handle,
+    send: &std::sync::mpsc::Sender<Work>,
+    value: JsonValue,
+) {
+    match value["type"].to_utf8().as_deref() {
+        Some("codemode.vmEvent") => {
+            hub.codemode_event(&value).unwrap();
+            return;
+        }
+        Some("models.event") => {
+            hub.model_event(&value).unwrap();
+            return;
+        }
+        Some("callback.result") => {
+            let id = field::<u64>(&value, "id").unwrap();
+            let synchronous = matches!(hub.pending.lock().get(&id), Some(Pending::Sync(_)));
+            if synchronous {
+                hub.response(value);
+            } else {
+                send.send(Work::Reply(value)).unwrap();
+            }
+            return;
+        }
+        Some("context.release") => {
+            send.send(Work::Release(field(&value, "range").unwrap()))
+                .unwrap();
+            return;
+        }
+        Some("storage.adopt") => {
+            send.send(Work::Adopt(
+                field(&value, "id").unwrap(),
+                field(&value, "seq").unwrap(),
+            ))
+            .unwrap();
+            return;
+        }
+        Some("abort") => {
+            if let Some(controller) = hub
+                .contexts
+                .lock()
+                .get(&field::<u64>(&value, "id").unwrap())
+            {
+                controller.abort_with_reason(SignalReason::Error(AbortError::new(
+                    value["message"].to_utf8().unwrap(),
+                )));
+            }
+            return;
+        }
+        _ => {}
+    }
+    let id = field::<u64>(&value, "id").unwrap();
+    let context = hub.context(id);
+    if let Some(message) = value["abortInitially"].to_utf8() {
+        hub.contexts
+            .lock()
+            .get(&id)
+            .unwrap()
+            .abort_with_reason(SignalReason::Error(AbortError::new(message)));
+    }
+    if value["method"].to_utf8().as_deref() == Some("close")
+        && value["admit"].as_bool() == Some(true)
+        && value["reentrant"].as_bool() == Some(true)
+    {
+        let (hub, runtime) = (hub.clone(), runtime.clone());
+        runtime
+            .clone()
+            .spawn_blocking(move || begin_request(hub, &runtime, value, context));
+        return;
+    }
+    // Detaching a document watch reads the host clock synchronously.
+    // Keep stdin available to receive that callback's reply.
+    if matches!(
+        value["method"].to_utf8().as_deref(),
+        Some("graph.stop" | "graph.cancel" | "storage.adopt")
+    ) {
+        let (hub, runtime) = (hub.clone(), runtime.clone());
+        runtime
+            .clone()
+            .spawn_blocking(move || begin_request(hub, &runtime, value, context));
+        return;
+    }
+    // Registry operations are independent of the Session admission
+    // line and may be called by a synchronous host callback on it.
+    if value["method"].to_utf8().is_some_and(|method| {
+        method.starts_with("registry.")
+            || method == "runtimeRegistry"
+            || method == "runtimeTimer"
+            || method == "hostTimerFire"
+            || method == "runtimeDisarmTimer"
+            || method == "runtimeSettings"
+            || method == "runtimeNow"
+            || method == "runtimeReport"
+            || (method.starts_with("graph.") && method != "graph.watch" && method != "graph.turn")
+    }) {
+        begin_request(hub.clone(), runtime, value, context);
+    } else {
+        send.send(Work::Request(value, context)).unwrap();
+    }
+}
+/// The host is gone: fail every pending callback and refuse new ones.
+pub(crate) fn close_input(hub: &Hub) {
+    {
+        let mut pending = hub.pending.lock();
+        hub.input_closed.store(true, Ordering::Release);
+        for (_, waiter) in pending.drain() {
+            let error = Err(Error::message("Test transport is closed"));
+            match waiter {
+                Pending::Sync(send) => {
+                    let _ = send.send(error);
+                }
+                Pending::Async(send) => {
+                    let _ = send.send(error);
+                }
+            }
+        }
+    }
+}
+pub(crate) enum Work {
     Request(JsonValue, Context),
     Reply(JsonValue),
     Adopt(u64, Seq),

@@ -679,7 +679,7 @@ async fn place_summary(
     wire::put(&mut message, "timestamp", &runtime.now()?);
     let mut data = wire::object();
     wire::put(&mut data, "reason", &current.record().info.input.reason);
-    let mut entry = EntryDraft::new("pi.compaction");
+    let mut entry = EntryDraft::new(COMPACTION_ENTRY.kind().clone());
     entry.head = Some(EntryHead::Entry(first_kept));
     entry.model = Some(vec![message]);
     entry.data = Some(data);
