@@ -1,5 +1,6 @@
 //! `modes/interactive/theme` modules.
 
+mod classics;
 pub mod system_theme;
 #[allow(clippy::module_inception)] // mirrors the TS file layout (`theme/theme.ts`)
 pub mod theme;
