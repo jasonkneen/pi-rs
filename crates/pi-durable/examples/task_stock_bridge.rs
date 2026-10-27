@@ -746,10 +746,6 @@ impl Hub {
     /// before a host timer runs. Bounded: a job that cannot finish without the host would
     /// otherwise hold the reply; reaching the bound is logged, since it should not happen.
     async fn settle(&self, session: Session, method: &str) {
-        // TEMP A/B toggle (remove after timings): PI_SETTLE_OFF_TMP skips the settle.
-        if std::env::var_os("PI_SETTLE_OFF_TMP").is_some() {
-            return;
-        }
         if tokio::time::timeout(std::time::Duration::from_millis(500), session.quiescent())
             .await
             .is_err()
