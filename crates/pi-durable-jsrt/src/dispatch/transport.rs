@@ -15,6 +15,8 @@
 //! - `transport.send(t, frame)`: queue a frame for the service (never blocks).
 //! - `transport.take(t)`: queued frames, oldest first.
 //! - `transport.wait(t, timeoutMs)`: block until a frame is queued (or the timeout), then take.
+//! - `transport.ackLater(t, count)`: acknowledge `count` delivered frames to the step gate once the
+//!   JS thread's current task and its microtasks finish.
 //! - `transport.memoryCall(t, request)`: run a `memory.call` request now, on the JS thread; returns
 //!   its response frame (with `adopted`, the sequence a commit adopted).
 //! - `transport.close(t)`: end the input; `{"type":"transport.exit","code":0}` follows once the
@@ -211,6 +213,25 @@ impl Dispatch for TransportDispatch {
             let _entered = t.runtime.enter();
             let frame = t.hub.memory_call_now(&request);
             Ok(HostValue::string(&pi_json::strict::stringify(&frame)))
+        });
+        // Acknowledge `count` delivered frames once the JS thread finishes its current task and
+        // microtasks: a posted task, so test timer fakes and timer counts never see it.
+        m.sync("transport.ackLater", |call, args| {
+            let t = transport(&args)?;
+            let count = args.f64(1)? as u64;
+            // Through the reader like every request, so requests sent before it are routed first.
+            let _ = call.runtime().post_task(move |_| {
+                if let Some(input) = t.input.lock().as_ref() {
+                    t.queued.fetch_add(1, Ordering::AcqRel);
+                    if input
+                        .send(format!("{{\"type\":\"host.ack\",\"count\":{count}}}"))
+                        .is_err()
+                    {
+                        t.queued.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+            });
+            Ok(HostValue::Undefined)
         });
         m.sync("transport.take", |_, args| {
             Ok(transport(&args)?.queue.take())

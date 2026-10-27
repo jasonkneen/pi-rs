@@ -80,6 +80,20 @@ function send(frame) {
   call("transport.send", transport, JSON.stringify(frame));
 }
 
+// Upstream runs a caller's continuation before native work that a later line job starts. A native
+// step waits until every frame written before it has been acknowledged here, once the microtask
+// queue has drained after the frame. A phase turn yields to native microtasks, so while one is
+// pumped synchronously the gate is open for that runtime's task; other synchronous requests (a
+// change turn waits for its commit) keep it shut. The service posts the acknowledgement as a task of
+// its own, so test timer fakes and timer counts never see it.
+let received = 0;
+let ackScheduled = 0;
+function scheduleAck() {
+  if (transport === undefined || closing || closed || ackScheduled === received) return;
+  ackScheduled = received;
+  call("transport.ackLater", transport, received);
+}
+
 function fail(error) {
   transportFailure = error;
   for (const [id, waiter] of pending) {
@@ -92,6 +106,7 @@ function fail(error) {
 }
 
 function dispatch(frame, delivered = false, held = undefined) {
+  if (!delivered && frame.type !== "transport.error" && frame.type !== "transport.exit") received++;
   // A callback after a reply must follow that reply's queued continuations, including when a
   // synchronous caller is pumping the batch itself. Its context is taken now: a `context.drop`
   // later in the same batch must not erase the context the callback was sent with.
@@ -183,6 +198,7 @@ const backlog = [];
 function deliver(frames) {
   for (const text of frames) backlog.push(text);
   while (backlog.length !== 0) dispatch(JSON.parse(backlog.shift()));
+  scheduleAck();
 }
 
 /** Runs on the JS thread when the service queued frames. */
@@ -322,6 +338,9 @@ export const nativeTransport = {
     const id = next++;
     const waiter = { sync: true, method };
     pending.set(id, waiter);
+    const opens = method === "phase.turn";
+    const acked = received;
+    if (opens) send({ type: "host.ack", count: acked, open: true, runtime: args.runtime });
     send({ id, method, ...args });
     const deadline = Date.now() + 30000;
     try {
@@ -336,6 +355,8 @@ export const nativeTransport = {
       return waiter.frame.missing ? undefined : waiter.frame.value;
     } finally {
       pending.delete(id);
+      if (opens && !closing && !closed) send({ type: "host.ack", count: acked, open: false, runtime: args.runtime });
+      scheduleAck();
     }
   },
   async close() {

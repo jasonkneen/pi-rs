@@ -27,7 +27,8 @@ function send(frame){trace("send",frame);port.postMessage(frame);}
 // Only a bridge that offers the gate (a leading host.acks frame) receives acknowledgements.
 let received=0,ackScheduled=false,acks=false;
 function acknowledge(){ackScheduled=false;if(acks&&worker&&!closing&&!closed)send({type:"host.ack",count:received});}
-function scheduleAck(){if(acks&&!ackScheduled){ackScheduled=true;setImmediate(acknowledge);}}
+const setImmediateReal=globalThis.setImmediate;// captured now: a test may fake the timers later
+function scheduleAck(){if(acks&&!ackScheduled){ackScheduled=true;setImmediateReal(acknowledge);}}
 function fail(error){transportFailure=error;for(const [id,waiter] of pending){if(!waiter.sync){pending.delete(id);waiter.detach?.();waiter.reject(error);}}}
 function dispatch(frame,delivered=false,held){
  if(!delivered&&frame.type!=="transport.error"&&frame.type!=="transport.exit"){received++;if(frame.type==="host.acks"){acks=true;trace("receive",frame);scheduleAck();return;}scheduleAck();}
