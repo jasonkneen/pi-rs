@@ -1,6 +1,7 @@
 // pi-durable:internal/telemetry — telemetry contexts, spans and instruments the native service
 // reports through (port of scripts/stock/durable-telemetry-adapter.mjs).
 import { BACKGROUND_CONTEXT, withTelemetry } from "@earendil-works/chord/context";
+import { NOOP_TELEMETRY_CONTEXT } from "@earendil-works/pi-telemetry";
 import { nativeTransport } from "pi-durable:internal/transport";
 import { handle, objectFor } from "pi-durable:internal/handles";
 
@@ -16,8 +17,14 @@ export function describeTelemetry(context) {
   };
 }
 
+/** Like describeTelemetry, but the shared no-op context crosses as `null` so the native side uses its own no-op. */
+
+function describeContext(context) {
+  return context === NOOP_TELEMETRY_CONTEXT ? null : describeTelemetry(context);
+}
+
 nativeTransport.contextAdapter({
-  encode: (context) => describeTelemetry((context ?? BACKGROUND_CONTEXT).telemetry),
+  encode: (context) => describeContext((context ?? BACKGROUND_CONTEXT).telemetry),
   decode: (context, id) => (id === null || id === undefined ? context : withTelemetry(objectFor(id), context ?? BACKGROUND_CONTEXT)),
 });
 
@@ -67,7 +74,7 @@ nativeTransport.register("telemetry.status", (args) => {
   return null;
 });
 nativeTransport.register("telemetry.inject", (args) => objectFor(args.propagation).inject(objectFor(args.context)) ?? null);
-nativeTransport.register("telemetry.extract", (args) => describeTelemetry(objectFor(args.propagation).extract(args.carrier ?? undefined)));
+nativeTransport.register("telemetry.extract", (args) => describeContext(objectFor(args.propagation).extract(args.carrier ?? undefined)));
 nativeTransport.register("telemetry.instrument", (args) =>
   handle(objectFor(args.metrics)[args.kind](args.name, Object.fromEntries(Object.entries(args.options).filter(([, value]) => value !== null)))),
 );

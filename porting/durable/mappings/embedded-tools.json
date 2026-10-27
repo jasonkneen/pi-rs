@@ -406,39 +406,37 @@
    "modes": [
     {
      "retention": null,
-     "passed": 24,
+     "passed": 28,
      "total": 30,
-     "failed": 6,
+     "failed": 2,
      "uncaught": 0,
-     "nativeCalls": 398
+     "nativeCalls": 452
     },
     {
      "retention": "0",
-     "passed": 24,
+     "passed": 28,
      "total": 30,
-     "failed": 6,
+     "failed": 2,
      "uncaught": 0,
-     "nativeCalls": 398
+     "nativeCalls": 452
     }
    ],
    "cases": [
     {
      "name": "deterministic runs (worker) makes the same calls and output for the same start, seed, and results",
-     "class": "n/a",
+     "class": "embedded",
      "status": {
-      "default": "failed",
-      "0": "failed"
-     },
-     "reason": "QuickJS-pinned values: determinism holds (both runs equal, clock and ISO time match) but PINNED_FIRST_RANDOM / PINNED_SEED_ZERO are QuickJS's PRNG outputs; Boa's mulberry32 gives 0.18967728553554145 (pinned in crates/pi-codemode/tests/deterministic.rs)."
+      "default": "passed",
+      "0": "passed"
+     }
     },
     {
      "name": "deterministic runs (worker) runs in UTC whatever the host's timezone, and without WeakRef or FinalizationRegistry",
-     "class": "n/a",
+     "class": "embedded",
      "status": {
-      "default": "failed",
-      "0": "failed"
-     },
-     "reason": "start() part passes (UTC, no WeakRef/FinalizationRegistry); the execute() half sets process.env.TZ, which in Node changes the process timezone, but pi-jsrt's process.env is a per-runtime copy, so the VM keeps the host's real TZ."
+      "default": "passed",
+      "0": "passed"
+     }
     },
     {
      "name": "deterministic runs (worker) applies results in seq order, whatever order they are delivered in",
@@ -455,7 +453,7 @@
       "default": "failed",
       "0": "failed"
      },
-     "reason": "QuickJS-specific: the fingerprint regex requires 'quickjs-wasi …, quickjs …'; the native fingerprint is 'boa 0.22, prelude …, deterministic …, stack …, heap …, budget …'. Idle/issued reporting is native."
+     "reason": "Engine identity, by design. The fingerprint names the VM so a replay never continues on a different one: durable code mode records it in CodemodeRunDoc.start.fingerprint on the first run and refuses to resume when it differs (packages/durable/src/codemode/codemode.ts checkFingerprint, test 'refuses to resume when the sandbox's fingerprint or the code mode version changed'). A run started under QuickJS cannot resume on Boa, nor on another QuickJS version, upstream either. Reporting 'quickjs-wasi …, quickjs …' from Boa would let such a run resume on a VM whose observable behaviour differs (error messages, interrupt-budget units, no heap limit), breaking replay without notice. Completed work interchanges: journal entries, results, store values and outputs are plain JSON in the documents. Math.random now produces QuickJS's exact values for every seed (xorshift64*, state seed + 1, one draw at context creation; pi-codemode determinism version 5), so a fresh replay of the same script and results makes the same calls on either engine. The rest of the case (idle/issued reporting) passes. The native fingerprint is 'boa 0.22, prelude …, deterministic 5, stack …, heap …, budget …'."
     },
     {
      "name": "deterministic runs (worker) numbers calls to globals with tools, and answers errors as rejections",
@@ -539,21 +537,19 @@
     },
     {
      "name": "deterministic runs (remote) makes the same calls and output for the same start, seed, and results",
-     "class": "n/a",
+     "class": "embedded",
      "status": {
-      "default": "failed",
-      "0": "failed"
-     },
-     "reason": "QuickJS-pinned values: determinism holds (both runs equal, clock and ISO time match) but PINNED_FIRST_RANDOM / PINNED_SEED_ZERO are QuickJS's PRNG outputs; Boa's mulberry32 gives 0.18967728553554145 (pinned in crates/pi-codemode/tests/deterministic.rs)."
+      "default": "passed",
+      "0": "passed"
+     }
     },
     {
      "name": "deterministic runs (remote) runs in UTC whatever the host's timezone, and without WeakRef or FinalizationRegistry",
-     "class": "n/a",
+     "class": "embedded",
      "status": {
-      "default": "failed",
-      "0": "failed"
-     },
-     "reason": "start() part passes (UTC, no WeakRef/FinalizationRegistry); the execute() half sets process.env.TZ, which in Node changes the process timezone, but pi-jsrt's process.env is a per-runtime copy, so the VM keeps the host's real TZ."
+      "default": "passed",
+      "0": "passed"
+     }
     },
     {
      "name": "deterministic runs (remote) applies results in seq order, whatever order they are delivered in",
@@ -570,7 +566,7 @@
       "default": "failed",
       "0": "failed"
      },
-     "reason": "QuickJS-specific: the fingerprint regex requires 'quickjs-wasi …, quickjs …'; the native fingerprint is 'boa 0.22, prelude …, deterministic …, stack …, heap …, budget …'. Idle/issued reporting is native."
+     "reason": "Engine identity, by design. The fingerprint names the VM so a replay never continues on a different one: durable code mode records it in CodemodeRunDoc.start.fingerprint on the first run and refuses to resume when it differs (packages/durable/src/codemode/codemode.ts checkFingerprint, test 'refuses to resume when the sandbox's fingerprint or the code mode version changed'). A run started under QuickJS cannot resume on Boa, nor on another QuickJS version, upstream either. Reporting 'quickjs-wasi …, quickjs …' from Boa would let such a run resume on a VM whose observable behaviour differs (error messages, interrupt-budget units, no heap limit), breaking replay without notice. Completed work interchanges: journal entries, results, store values and outputs are plain JSON in the documents. Math.random now produces QuickJS's exact values for every seed (xorshift64*, state seed + 1, one draw at context creation; pi-codemode determinism version 5), so a fresh replay of the same script and results makes the same calls on either engine. The rest of the case (idle/issued reporting) passes. The native fingerprint is 'boa 0.22, prelude …, deterministic 5, stack …, heap …, budget …'."
     },
     {
      "name": "deterministic runs (remote) numbers calls to globals with tools, and answers errors as rejections",
@@ -668,7 +664,8 @@
       "0": "passed"
      }
     }
-   ]
+   ],
+   "note": "Math.random matches QuickJS exactly (pinned PINNED_FIRST_RANDOM/PINNED_SEED_ZERO pass). The execute() timezone half passes through pi-jsrt's live process.env (TZ sets the runtime's timezone, as in Node); the serving runtime's TZ applies to remote VMs, as for upstream's in-process remote."
   },
   {
    "reference": "packages/codemode/test/sandbox.test.ts",
@@ -679,17 +676,17 @@
    "modes": [
     {
      "retention": null,
-     "passed": 137,
+     "passed": 143,
      "total": 153,
-     "failed": 16,
+     "failed": 10,
      "uncaught": 0,
      "nativeCalls": 828
     },
     {
      "retention": "0",
-     "passed": 137,
+     "passed": 143,
      "total": 153,
-     "failed": 16,
+     "failed": 10,
      "uncaught": 0,
      "nativeCalls": 828
     }
@@ -729,12 +726,11 @@
     },
     {
      "name": "worker backend script execution rejects invalid text() and image() arguments",
-     "class": "n/a",
+     "class": "embedded",
      "status": {
-      "default": "failed",
-      "0": "failed"
-     },
-     "reason": "Engine message: the test expects QuickJS's 'circular' JSON.stringify message; Boa's is 'TypeError: cyclic object value' (the Rust port's test checks 'cyclic'). Every other argument error matches."
+      "default": "passed",
+      "0": "passed"
+     }
     },
     {
      "name": "worker backend script execution accepts wrapped and large base64 image data",
@@ -1010,12 +1006,11 @@
     },
     {
      "name": "worker backend limits and lifetime turns deep recursion into a catchable RangeError",
-     "class": "n/a",
+     "class": "embedded",
      "status": {
-      "default": "failed",
-      "0": "failed"
-     },
-     "reason": "Boa limitation (pi-codemode PORTING-STATUS, lib.rs): deep recursion ends the script with a RangeError the script cannot catch; the Rust port's test is ends_deep_recursion_with_a_range_error."
+      "default": "passed",
+      "0": "passed"
+     }
     },
     {
      "name": "worker backend escape hatches has no host globals",
@@ -1107,12 +1102,11 @@
     },
     {
      "name": "inline backend script execution rejects invalid text() and image() arguments",
-     "class": "n/a",
+     "class": "embedded",
      "status": {
-      "default": "failed",
-      "0": "failed"
-     },
-     "reason": "Engine message: the test expects QuickJS's 'circular' JSON.stringify message; Boa's is 'TypeError: cyclic object value' (the Rust port's test checks 'cyclic'). Every other argument error matches."
+      "default": "passed",
+      "0": "passed"
+     }
     },
     {
      "name": "inline backend script execution accepts wrapped and large base64 image data",
@@ -1389,12 +1383,11 @@
     },
     {
      "name": "inline backend limits and lifetime turns deep recursion into a catchable RangeError",
-     "class": "n/a",
+     "class": "embedded",
      "status": {
-      "default": "failed",
-      "0": "failed"
-     },
-     "reason": "Boa limitation (pi-codemode PORTING-STATUS, lib.rs): deep recursion ends the script with a RangeError the script cannot catch; the Rust port's test is ends_deep_recursion_with_a_range_error."
+      "default": "passed",
+      "0": "passed"
+     }
     },
     {
      "name": "inline backend escape hatches has no host globals",
@@ -1486,12 +1479,11 @@
     },
     {
      "name": "remote backend script execution rejects invalid text() and image() arguments",
-     "class": "n/a",
+     "class": "embedded",
      "status": {
-      "default": "failed",
-      "0": "failed"
-     },
-     "reason": "Engine message: the test expects QuickJS's 'circular' JSON.stringify message; Boa's is 'TypeError: cyclic object value' (the Rust port's test checks 'cyclic'). Every other argument error matches."
+      "default": "passed",
+      "0": "passed"
+     }
     },
     {
      "name": "remote backend script execution accepts wrapped and large base64 image data",
@@ -1768,12 +1760,11 @@
     },
     {
      "name": "remote backend limits and lifetime turns deep recursion into a catchable RangeError",
-     "class": "n/a",
+     "class": "embedded",
      "status": {
-      "default": "failed",
-      "0": "failed"
-     },
-     "reason": "Boa limitation (pi-codemode PORTING-STATUS, lib.rs): deep recursion ends the script with a RangeError the script cannot catch; the Rust port's test is ends_deep_recursion_with_a_range_error."
+      "default": "passed",
+      "0": "passed"
+     }
     },
     {
      "name": "remote backend escape hatches has no host globals",
@@ -1935,7 +1926,8 @@
      },
      "reason": "Node worker host: same raw-worker.ts fixture; the native bridge's own malformed-payload handling is covered by crates/pi-codemode tests."
     }
-   ]
+   ],
+   "note": "'rejects invalid text() and image() arguments' passes after the vendor/boa_engine patch giving JSON.stringify's cyclic-value TypeError V8's wording ('Converting circular structure to JSON'). 'turns deep recursion into a catchable RangeError' passes after the vendor/boa_engine patch making stack overflow a catchable RangeError and truncating the value stack when a handler catches during unwinding."
   },
   {
    "reference": "packages/codemode/test/source.test.ts",
@@ -2017,7 +2009,7 @@
      "total": 41,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 82435
+     "nativeCalls": 69173
     },
     {
      "retention": "0",
@@ -2025,7 +2017,7 @@
      "total": 41,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 76300
+     "nativeCalls": 59129
     }
    ],
    "cases": [
@@ -2373,7 +2365,7 @@
      "total": 7,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 15566
+     "nativeCalls": 13278
     },
     {
      "retention": "0",
@@ -2381,7 +2373,7 @@
      "total": 7,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 14245
+     "nativeCalls": 11287
     }
    ],
    "cases": [
@@ -2456,7 +2448,7 @@
      "total": 5,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 546
+     "nativeCalls": 477
     },
     {
      "retention": "0",
@@ -2464,7 +2456,7 @@
      "total": 5,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 496
+     "nativeCalls": 416
     }
    ],
    "cases": [
@@ -2523,7 +2515,7 @@
      "total": 2,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 5614
+     "nativeCalls": 4138
     },
     {
      "retention": "0",
@@ -2531,7 +2523,7 @@
      "total": 2,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 5598
+     "nativeCalls": 4181
     }
    ],
    "cases": [
@@ -2566,7 +2558,7 @@
      "total": 6,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 10129
+     "nativeCalls": 8454
     },
     {
      "retention": "0",
@@ -2574,7 +2566,7 @@
      "total": 6,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 9417
+     "nativeCalls": 7184
     }
    ],
    "cases": [
@@ -2641,7 +2633,7 @@
      "total": 39,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 71002
+     "nativeCalls": 63296
     },
     {
      "retention": "0",
@@ -2649,7 +2641,7 @@
      "total": 39,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 72940
+     "nativeCalls": 55789
     }
    ],
    "cases": [
@@ -2980,7 +2972,7 @@
      "total": 9,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 14743
+     "nativeCalls": 11940
     },
     {
      "retention": "0",
@@ -2988,7 +2980,7 @@
      "total": 9,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 15410
+     "nativeCalls": 10253
     }
    ],
    "cases": [
@@ -3079,7 +3071,7 @@
      "total": 33,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 48919
+     "nativeCalls": 39591
     },
     {
      "retention": "0",
@@ -3087,7 +3079,7 @@
      "total": 33,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 50634
+     "nativeCalls": 33218
     }
    ],
    "cases": [
@@ -3370,7 +3362,7 @@
      "total": 11,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 19710
+     "nativeCalls": 15758
     },
     {
      "retention": "0",
@@ -3378,7 +3370,7 @@
      "total": 11,
      "failed": 0,
      "uncaught": 0,
-     "nativeCalls": 19851
+     "nativeCalls": 13251
     }
    ],
    "cases": [

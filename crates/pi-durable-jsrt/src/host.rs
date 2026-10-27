@@ -70,7 +70,9 @@ pub const BRIDGE: &str = "pi-durable:bridge";
 ///   `env/index.js` → `@earendil-works/pi-durable/env`) and `package.json.js` serves
 ///   `<package>/package.json`;
 /// - `pi-codemode/<p>.js` → `@earendil-works/pi-codemode/<p>` (same rules; the QuickJS-wasm
-///   sandbox package cannot run in Boa, so it is embedded over the native `pi-codemode` crate).
+///   sandbox package cannot run in Boa, so it is embedded over the native `pi-codemode` crate);
+/// - `pi-telemetry/<p>.js` → `@earendil-works/pi-telemetry/<p>` (same rules; over the native
+///   `pi-telemetry` crate, so the embedded packages resolve nothing from `node_modules`).
 pub fn specifier_for(path: &str) -> Option<String> {
     let stem = path.strip_suffix(".js")?;
     match stem {
@@ -86,7 +88,10 @@ pub fn specifier_for(path: &str) -> Option<String> {
         None if stem == "chord" => ("@earendil-works/chord", ""),
         None => match stem.strip_prefix("pi-codemode/") {
             Some(rest) => ("@earendil-works/pi-codemode", rest),
-            None => ("@earendil-works/pi-durable", stem),
+            None => match stem.strip_prefix("pi-telemetry/") {
+                Some(rest) => ("@earendil-works/pi-telemetry", rest),
+                None => ("@earendil-works/pi-durable", stem),
+            },
         },
     };
     let rest = rest.strip_suffix("/index").unwrap_or(rest);

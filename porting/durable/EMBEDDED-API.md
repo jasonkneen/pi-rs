@@ -302,14 +302,14 @@ CARGO_TARGET_DIR=… cargo run -p pi-durable-jsrt --example embedded_stock -- <p
     Note a static named import from a stub fails at link time as
     `SyntaxError: could not find export \`x\`` (e.g. the durable setup file until C provides
     `internal/src/durable/session/session.js`).
-  - `@earendil-works/pi-ai[/…]` and `@earendil-works/pi-telemetry[/…]` resolve to their pinned
-    sources like the stock gate's resolver plugin (`scripts/run-stock-durable-session.mjs`):
-    `<name>` → `src/index.ts`, `<name>/<sub>` → `src/<sub>.ts`, else `src/<sub>/index.ts`, for any
-    subpath (e.g. `@earendil-works/pi-ai/utils/identity`). Their built `dist/` is never used (it is
-    not part of the pinned tree and may be stale). `git status` of `packages/{ai,telemetry}/src`
-    must be empty before and after the run (byte-identical to the pin); the report records the rule
-    under `sourceAliases`. pi-codemode and chord use their embedded modules. Other packages resolve
-    through `<pi-mono>/node_modules` as usual.
+  - `@earendil-works/pi-ai[/…]` resolves to its pinned sources like the stock gate's resolver
+    plugin (`scripts/run-stock-durable-session.mjs`): `<name>` → `src/index.ts`, `<name>/<sub>` →
+    `src/<sub>.ts`, else `src/<sub>/index.ts`, for any subpath (e.g.
+    `@earendil-works/pi-ai/utils/identity`). Its built `dist/` is never used (it is not part of the
+    pinned tree and may be stale). `git status` of `packages/ai/src` must be empty before and after
+    the run (byte-identical to the pin); the report records the rule under `sourceAliases`.
+    pi-codemode, pi-telemetry (`js/pi-telemetry/`, over the native pi-telemetry crate) and chord use
+    their embedded modules. Other packages resolve through `<pi-mono>/node_modules` as usual.
 - Imports `vitest`, the setup files, then the test file (with mock hoisting applied), then calls
   `__runner.run`. Uncaught exceptions / unhandled rejections are collected.
 - Node mode / workers: this binary is the tests' `process.execPath`. Invoked as

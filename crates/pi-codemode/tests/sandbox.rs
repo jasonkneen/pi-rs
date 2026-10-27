@@ -790,7 +790,7 @@ async fn ends_deep_recursion_with_a_range_error(backend: Backend) {
     .await;
     // Catchable, as in QuickJS (vendor/boa_engine/PATCH.md).
     assert_matches(&result, json!({ "ok": true, "value": ["RangeError", true] }));
-    // Uncaught, it ends the script with the same error.
+    // Uncaught, it ends the script as a script error.
     let uncaught = run(&sandbox, "function dive() { dive(); } dive();").await;
     assert_matches(
         &uncaught,

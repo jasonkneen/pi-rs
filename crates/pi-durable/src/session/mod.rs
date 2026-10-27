@@ -103,6 +103,11 @@ pub fn default_document_retention() -> f64 {
     f64::from_bits(DEFAULT_DOCUMENT_RETENTION_BITS.load(std::sync::atomic::Ordering::Acquire))
 }
 pub type DocumentRetentionReader = Arc<dyn Fn() -> Result<Option<f64>> + Send + Sync>;
+/// Reads the clock and the document retention together: `(now, retention)`, either `None` when
+/// that read failed or is absent (then `now` falls back to the wall clock and the retention to
+/// `document_retention_ms`). The cache bookkeeping reads both within one synchronous step, as
+/// upstream's does; a host whose readers are callbacks answers both with one call.
+pub type ClockReader = Arc<dyn Fn() -> (Option<f64>, Option<f64>) + Send + Sync>;
 #[derive(Clone)]
 pub struct SessionOptions {
     pub now: Arc<dyn Fn() -> f64 + Send + Sync>,
@@ -114,6 +119,9 @@ pub struct SessionOptions {
     pub read_only: bool,
     pub conversation_created: Option<ConversationHook>,
     pub before_close: Option<BeforeClose>,
+    /// Optional combined reader for the cache bookkeeping (see [`ClockReader`]); without it,
+    /// `now` and the retention reader are called separately.
+    pub clock_reader: Option<ClockReader>,
 }
 impl Default for SessionOptions {
     fn default() -> Self {
@@ -127,6 +135,7 @@ impl Default for SessionOptions {
             read_only: false,
             conversation_created: None,
             before_close: None,
+            clock_reader: None,
         }
     }
 }
@@ -334,10 +343,32 @@ impl Session {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.inner.options.now)()))
             .unwrap_or_else(|_| wall_now())
     }
+    /// The clock and the retention for one bookkeeping step.
+    fn clock(&self) -> (f64, f64) {
+        let Some(reader) = &self.inner.options.clock_reader else {
+            return (self.now(), self.document_retention());
+        };
+        let (now, retention) =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reader()))
+                .unwrap_or((None, None));
+        let fallback = self.inner.options.document_retention_ms;
+        (
+            now.unwrap_or_else(wall_now),
+            retention
+                .filter(|value| !value.is_nan() && *value >= 0.0)
+                .unwrap_or(fallback),
+        )
+    }
     /// Poll a service continuation on this Session's FIFO without holding its
     /// mutation line. Transports use this to preserve service-result ordering.
     pub fn spawn(&self, operation: impl Future<Output = ()> + Send + 'static) {
         self.inner.executor.spawn(operation);
+    }
+    /// Resolves once this Session has no ready or running native work, as a JavaScript host's
+    /// microtask queue drains before its next timer. Work waiting on storage I/O or a host
+    /// callback does not hold it back.
+    pub fn quiescent(&self) -> impl Future<Output = ()> + Send + 'static {
+        self.inner.executor.quiescent()
     }
     fn enqueue<T, F, Fut>(&self, callback: F) -> StorageFuture<T>
     where
@@ -1177,9 +1208,9 @@ impl Session {
             }
             s.idle.get(address).copied()
         };
-        let now = self.now();
+        let (now, retention) = self.clock();
         if let Some(since) = since
-            && now - since < 1000.0_f64.min(self.document_retention() / 10.0)
+            && now - since < 1000.0_f64.min(retention / 10.0)
         {
             return;
         }
@@ -1201,16 +1232,17 @@ impl Session {
         };
         let schedule = match pending {
             None => true,
-            Some(Some(at)) => at > now + self.document_retention(),
+            Some(Some(at)) => at > now + retention,
             Some(None) => false,
         };
         if schedule {
-            self.arm_sweep();
+            self.arm_sweep_at(now, retention);
         }
     }
     fn sweep(&self) {
-        let cutoff = self.now() - self.document_retention();
-        let timer = {
+        let (now, retention) = self.clock();
+        let cutoff = now - retention;
+        {
             let mut s = self.inner.state.lock();
             let expired = s
                 .idle
@@ -1222,22 +1254,19 @@ impl Session {
                 s.idle.shift_remove(&address);
                 s.cache.remove(&address);
             }
-            s.sweep_pending = false;
-            s.timer_at = None;
-            s.timer_generation += 1;
-            s.timer.take()
-        };
-        if let Some(timer) = timer {
-            timer();
         }
-        self.arm_sweep();
+        // Upstream `#sweepDocuments` keeps a pending sweep due no later than the new oldest
+        // document's, so commits neither disarm nor re-arm the host timer.
+        self.arm_sweep_at(now, retention);
     }
     fn arm_sweep(&self) {
-        let retention = self.document_retention();
+        let (now, retention) = self.clock();
+        self.arm_sweep_at(now, retention);
+    }
+    fn arm_sweep_at(&self, now: f64, retention: f64) {
         if !retention.is_finite() {
             return;
         }
-        let now = self.now();
         let (generation, delay, old) = {
             let mut s = self.inner.state.lock();
             if s.closing || s.sweep_pending {
@@ -1276,9 +1305,14 @@ impl Session {
                     state.sweep_pending = true;
                 }
                 drop(session.enqueue(move |session| async move {
+                    // The pending sweep stays set until its job runs, as upstream's does.
                     let current = {
-                        let state = session.inner.state.lock();
-                        state.sweep_pending && state.timer_generation == generation
+                        let mut state = session.inner.state.lock();
+                        let current = state.sweep_pending && state.timer_generation == generation;
+                        if current {
+                            state.sweep_pending = false;
+                        }
+                        current
                     };
                     if current {
                         session.sweep();

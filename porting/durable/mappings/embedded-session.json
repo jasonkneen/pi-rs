@@ -11,14 +11,14 @@
           "passed": 4,
           "total": 4,
           "failed": 0,
-          "nativeCalls": 36,
+          "nativeCalls": 37,
           "failing": []
         },
         "0": {
           "passed": 4,
           "total": 4,
           "failed": 0,
-          "nativeCalls": 35,
+          "nativeCalls": 37,
           "failing": []
         }
       }
@@ -32,14 +32,14 @@
           "passed": 12,
           "total": 12,
           "failed": 0,
-          "nativeCalls": 2803,
+          "nativeCalls": 2048,
           "failing": []
         },
         "0": {
           "passed": 12,
           "total": 12,
           "failed": 0,
-          "nativeCalls": 2784,
+          "nativeCalls": 2060,
           "failing": []
         }
       }
@@ -53,14 +53,14 @@
           "passed": 27,
           "total": 27,
           "failed": 0,
-          "nativeCalls": 6238,
+          "nativeCalls": 4684,
           "failing": []
         },
         "0": {
           "passed": 27,
           "total": 27,
           "failed": 0,
-          "nativeCalls": 6230,
+          "nativeCalls": 4716,
           "failing": []
         }
       }
@@ -74,14 +74,14 @@
           "passed": 14,
           "total": 14,
           "failed": 0,
-          "nativeCalls": 16739,
+          "nativeCalls": 9929,
           "failing": []
         },
         "0": {
           "passed": 14,
           "total": 14,
           "failed": 0,
-          "nativeCalls": 16746,
+          "nativeCalls": 9938,
           "failing": []
         }
       }
@@ -95,18 +95,17 @@
           "passed": 22,
           "total": 22,
           "failed": 0,
-          "nativeCalls": 24312,
+          "nativeCalls": 17618,
           "failing": []
         },
         "0": {
           "passed": 22,
           "total": 22,
           "failed": 0,
-          "nativeCalls": 24337,
+          "nativeCalls": 17527,
           "failing": []
         }
-      },
-      "note": "'preserves commit Context values' was lost by a transport context race (fixed in js/internal/transport.js; regression test session_embedded.rs::watch_delivery_keeps_the_commit_context)"
+      }
     },
     "session-checkpoints-migrations": {
       "test": "packages/durable/test/session-checkpoints-migrations.test.ts",
@@ -117,14 +116,14 @@
           "passed": 20,
           "total": 20,
           "failed": 0,
-          "nativeCalls": 10145,
+          "nativeCalls": 8436,
           "failing": []
         },
         "0": {
           "passed": 20,
           "total": 20,
           "failed": 0,
-          "nativeCalls": 9477,
+          "nativeCalls": 8453,
           "failing": []
         }
       }
@@ -154,37 +153,24 @@
     "session-document-retention": {
       "test": "packages/durable/test/session-document-retention.test.ts",
       "sha256": "9de3798688478c556266edaf783c7d54e5d882bfc8b98b04899fb88e1c2c7705",
-      "success": false,
+      "success": true,
       "modes": {
         "default": {
-          "passed": 16,
+          "passed": 21,
           "total": 21,
-          "failed": 5,
-          "nativeCalls": 45820,
-          "failing": [
-            "document cache retention keeps the cache of a long-lived Session bounded across many conversations",
-            "document cache retention keeps no timer where timers cannot be unreferenced, and evicts on commits",
-            "document cache retention gives the same events with documents evicted right after use as with documents kept",
-            "document cache retention keeps a reloaded newer version cached while an observer of the older one is attached",
-            "document cache retention queues one sweep job, not one per document, while a commit holds the line"
-          ]
+          "failed": 0,
+          "nativeCalls": 51250,
+          "failing": []
         },
         "0": {
-          "passed": 15,
+          "passed": 21,
           "total": 21,
-          "failed": 6,
-          "nativeCalls": 30578,
-          "failing": [
-            "document cache retention bounds a third-party family with a member per event",
-            "document cache retention keeps the cache of a long-lived Session bounded across many conversations",
-            "document cache retention keeps no timer where timers cannot be unreferenced, and evicts on commits",
-            "document cache retention gives the same events with documents evicted right after use as with documents kept",
-            "document cache retention keeps a reloaded newer version cached while an observer of the older one is attached",
-            "document cache retention queues one sweep job, not one per document, while a commit holds the line"
-          ]
+          "failed": 0,
+          "nativeCalls": 51240,
+          "failing": []
         }
       },
-      "note": "passes 21/21 in most runs; 'keeps the cache of a long-lived Session bounded across many conversations' (~600 commits) takes 2.4-3.0 s debug / ~2.0 s release against a 5 s deadline and spikes past it under heavy machine load (~23 sequential in-process transport round trips per commit, ~130 us each); when it times out, its leftover commits make the next cases fail ('keeps no timer...'). Native Session::touch aligned with upstream #touchDocument clock/retention reads."
+      "note": "21/21 both modes in 10/10 consecutive mode runs; the long-lived case (about 600 commits) takes 1.36-1.48 s of its 5 s deadline after cutting host round trips per commit from 22.7 to 15.0 (memory.call on the JS thread, one clock/retention read per bookkeeping step, upstream touch() reads)"
     },
     "memory-storage": {
       "test": "packages/durable/test/memory-storage.test.ts",
@@ -195,14 +181,14 @@
           "passed": 27,
           "total": 27,
           "failed": 0,
-          "nativeCalls": 1537,
+          "nativeCalls": 598,
           "failing": []
         },
         "0": {
           "passed": 27,
           "total": 27,
           "failed": 0,
-          "nativeCalls": 1574,
+          "nativeCalls": 598,
           "failing": []
         }
       }
@@ -216,14 +202,14 @@
           "passed": 93,
           "total": 93,
           "failed": 0,
-          "nativeCalls": 4904,
+          "nativeCalls": 4906,
           "failing": []
         },
         "0": {
           "passed": 93,
           "total": 93,
           "failed": 0,
-          "nativeCalls": 4904,
+          "nativeCalls": 4906,
           "failing": []
         }
       }
@@ -237,14 +223,14 @@
           "passed": 65,
           "total": 65,
           "failed": 0,
-          "nativeCalls": 6172,
+          "nativeCalls": 6499,
           "failing": []
         },
         "0": {
           "passed": 65,
           "total": 65,
           "failed": 0,
-          "nativeCalls": 6190,
+          "nativeCalls": 6493,
           "failing": []
         }
       }
@@ -279,7 +265,7 @@
           "passed": 4,
           "total": 4,
           "failed": 0,
-          "nativeCalls": 35,
+          "nativeCalls": 36,
           "failing": []
         },
         "0": {
@@ -300,17 +286,46 @@
           "passed": 30,
           "total": 30,
           "failed": 0,
-          "nativeCalls": 706,
+          "nativeCalls": 708,
           "failing": []
         },
         "0": {
           "passed": 30,
           "total": 30,
           "failed": 0,
-          "nativeCalls": 706,
+          "nativeCalls": 708,
           "failing": []
         }
       }
+    },
+    "indexeddb-storage": {
+      "test": "packages/durable/test/indexeddb-storage.test.ts",
+      "sha256": "33d920a199658c222c1d7830c3398b333bf8af80fb77d80e9581b170cabafc94",
+      "success": true,
+      "modes": {
+        "default": {
+          "passed": 56,
+          "total": 56,
+          "failed": 0,
+          "nativeCalls": 7436,
+          "failing": []
+        },
+        "0": {
+          "passed": 56,
+          "total": 56,
+          "failed": 0,
+          "nativeCalls": 7436,
+          "failing": []
+        }
+      },
+      "note": "Tier 2. Native IndexedDbStorage (pi_durable::storage::indexeddb) over the caller's IndexedDB through JsIdbBackend (src/dispatch/indexeddb.rs, js/storage/indexeddb.js); operations are polled on the JS thread from each request's event handler, so transactions stay active. Test dependency: the runner aliases `fake-indexeddb` to crates/pi-durable-jsrt/tests/indexeddb/node_modules (upstream's pin 6.2.6, lockfile integrity identical to pi-mono's; `npm ci` there); the reference checkout is not written. durable-indexeddb's native fixtures were generated with fake-indexeddb 6.2.5; the 56 upstream cases pass against 6.2.6.",
+      "testDependencies": [
+        {
+          "specifier": "fake-indexeddb",
+          "entry": "crates/pi-durable-jsrt/tests/indexeddb/node_modules/fake-indexeddb/build/esm/index.js",
+          "pin": "tests/indexeddb/package-lock.json"
+        }
+      ]
     }
   },
   "notApplicable": {

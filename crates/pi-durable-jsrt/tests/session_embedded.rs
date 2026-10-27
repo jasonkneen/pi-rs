@@ -223,12 +223,12 @@ let next = 0;
 export const uuidv7 = () => `00000000-0000-7000-8000-${String(++next).padStart(12, "0")}`;
 "#;
 
-async fn session_runtime() -> JsRuntime {
-    let rt = JsRuntime::new(RuntimeOptions {
-        timer_control: true,
-        ..Default::default()
-    })
-    .unwrap();
+/// `@earendil-works/pi-telemetry` for a runtime without the reference checkout: a no-op span.
+const PI_TELEMETRY_STUB: &str = r#"
+export const NOOP_TELEMETRY_CONTEXT = Object.freeze({});
+"#;
+
+fn stub_packages(rt: &JsRuntime) {
     for spec in [
         "@earendil-works/pi-ai",
         "@earendil-works/pi-ai/utils/identity",
@@ -236,6 +236,19 @@ async fn session_runtime() -> JsRuntime {
     ] {
         rt.set_virtual_module(spec, pi_jsrt::VirtualModule::EsmJs(PI_AI_STUB.to_string()));
     }
+    rt.set_virtual_module(
+        "@earendil-works/pi-telemetry",
+        pi_jsrt::VirtualModule::EsmJs(PI_TELEMETRY_STUB.to_string()),
+    );
+}
+
+async fn session_runtime() -> JsRuntime {
+    let rt = JsRuntime::new(RuntimeOptions {
+        timer_control: true,
+        ..Default::default()
+    })
+    .unwrap();
+    stub_packages(&rt);
     install(&rt, HostOptions::default()).await.unwrap();
     rt
 }
@@ -314,14 +327,22 @@ async fn commit_callbacks_resume_after_tx_doc_under_load() {
     );
 }
 
-/// Commit throughput of the upstream retention case's shape (ControlledStorage-like subclass,
-/// JS clock and retention): prints the per-commit time; fails only when far off the deadline.
+/// Host round trips per commit in the upstream retention case's shape (a ControlledStorage-like
+/// subclass, JS clock and retention): every frame JS sends the in-process service is a request
+/// or a callback's reply, so `transport.send` calls count round trips. Wall time is logged only
+/// (it depends on machine load); the round-trip budget is asserted.
 #[tokio::test(flavor = "multi_thread")]
-async fn commit_round_trips_stay_well_under_upstream_deadlines() {
-    let rt = session_runtime().await;
-    let out = run(
-        &rt,
-        r#"
+async fn commit_round_trips_stay_within_budget() {
+    let rt = JsRuntime::new(RuntimeOptions {
+        timer_control: true,
+        ..Default::default()
+    })
+    .unwrap();
+    stub_packages(&rt);
+    let host = install(&rt, HostOptions::default()).await.unwrap();
+    let ns = rt
+        .eval_module(
+            r#"
         import { defineDoc, MemoryStorage } from "@earendil-works/pi-durable";
         import { SessionImpl } from "pi-durable:internal/src/durable/session/session";
         import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -330,31 +351,37 @@ async fn commit_round_trips_stay_well_under_upstream_deadlines() {
             async commit(writes, adopt, c) { return super.commit(writes, adopt, c); }
             mintId() { return super.mintId(); }
         }
+        const clock = { now: 1_000 };
+        let session;
+        export async function open() {
+            session = new SessionImpl(new Controlled(), () => clock.now, () => 10_000);
+            await session.commit(async () => {}, context);
+        }
         export async function run() {
-            const clock = { now: 1_000 };
-            const session = new SessionImpl(new Controlled(), () => clock.now, () => 10_000);
             const started = performance.now();
-            const slow = [];
             for (let n = 0; n < 300; n++) {
-                const t0 = performance.now();
                 const id = await session.commit(async (tx) => (await tx.createConversation({ ownership: { kind: "ownerless" } })).id, context);
                 await session.commit(async (tx) => { (await tx.doc(Doc, id)).count++; }, context);
                 clock.now += 1_000;
-                const dt = performance.now() - t0;
-                if (dt > 20) slow.push([n, Math.round(dt)]);
             }
-            const elapsed = performance.now() - started;
-            await session.close(context);
-            return { msPerCommit: elapsed / 600, totalMs: elapsed, slowIterations: slow };
+            return { msPerCommit: (performance.now() - started) / 600 };
         }
+        export async function close() { await session.close(context); }
         "#,
-    )
-    .await;
-    eprintln!("commit throughput: {out}");
-    let total = out["totalMs"].as_f64().unwrap();
+            "/session-embedded-round-trips.mjs",
+        )
+        .await
+        .unwrap();
+    ns.call_method("open", vec![]).await.unwrap();
+    let sends = || host.counters().get("transport.send").copied().unwrap_or(0);
+    let before = sends();
+    let timing = ns.call_method("run", vec![]).await.unwrap();
+    let per_commit = (sends() - before) as f64 / 600.0;
+    ns.call_method("close", vec![]).await.unwrap();
+    eprintln!("commit round trips: {per_commit:.2} per commit, {timing}");
     assert!(
-        total < 5_000.0,
-        "600 commits took {total} ms (upstream allows 5000 ms)"
+        per_commit <= 15.0,
+        "{per_commit:.2} host round trips per commit (budget 15)"
     );
 }
 
@@ -368,13 +395,7 @@ async fn timed_out_test_commits_stop_before_the_next_test() {
         ..Default::default()
     })
     .unwrap();
-    for spec in [
-        "@earendil-works/pi-ai",
-        "@earendil-works/pi-ai/utils/identity",
-        "@earendil-works/pi-ai/utils/validation",
-    ] {
-        rt.set_virtual_module(spec, pi_jsrt::VirtualModule::EsmJs(PI_AI_STUB.to_string()));
-    }
+    stub_packages(&rt);
     install(
         &rt,
         HostOptions {
@@ -433,4 +454,53 @@ async fn timed_out_test_commits_stop_before_the_next_test() {
         .map(|t| t["status"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(statuses, ["failed", "passed"], "{report:#}");
+}
+
+/// The native IndexedDbStorage over fake-indexeddb (upstream's pinned test dependency, installed
+/// in `tests/indexeddb/` with `npm ci`): one readwrite transaction stays active through a commit
+/// of many writes, and the database reopens with its rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn indexeddb_storage_runs_over_a_js_indexeddb() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/indexeddb");
+    assert!(
+        dir.join("node_modules/fake-indexeddb").is_dir(),
+        "run `npm ci` in {} (fake-indexeddb, upstream's pinned test dependency)",
+        dir.display()
+    );
+    let rt = JsRuntime::new(RuntimeOptions {
+        timer_control: true,
+        cwd: Some(dir.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    stub_packages(&rt);
+    install(&rt, HostOptions::default()).await.unwrap();
+    let ns = rt
+        .eval_module(
+            r#"
+        import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+        import { IndexedDbStorage } from "@earendil-works/pi-durable/storage/indexeddb";
+        const context = { abortSignal: undefined, value() { return undefined; } };
+        globalThis.IDBKeyRange = IDBKeyRange;
+        export async function run() {
+            const indexedDB = new IDBFactory();
+            const storage = await IndexedDbStorage.open("c", { indexedDB });
+            await storage.commit([{ type: "conversation", value: { id: 1 } }], () => {}, context);
+            const writes = [];
+            for (let i = 0; i < 40; i++) writes.push({ type: "entry", value: { id: await storage.mintId(), conversationId: 1, kind: "bulk", data: { i } } });
+            const adopted = [];
+            const seq = await storage.commit(writes, (s) => adopted.push(s), context);
+            await storage.close(context);
+            const reopened = await IndexedDbStorage.open("c", { indexedDB });
+            const scan = await reopened.scanEntries({ conversationId: 1 }, 100, undefined, context);
+            await reopened.close(context);
+            return { seq, adopted, entries: scan.items.length };
+        }
+        "#,
+            dir.join("idb-test.mjs").display().to_string(),
+        )
+        .await
+        .unwrap();
+    let out = ns.call_method("run", vec![]).await.unwrap();
+    assert_eq!(out, json!({ "seq": 2, "adopted": [2], "entries": 40 }));
 }

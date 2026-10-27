@@ -237,7 +237,7 @@
       "nativeChildren": 14,
       "notes": [
         "Every case runs in a child `process.execPath --expose-gc retention.worker.ts <scenario>` (runner node mode, routed to the embedded modules); the children's native counters are summed into the parent report (native.children=14).",
-        "obsolete-revisions was a Boa bug, fixed in vendor/boa_engine (bytecompiler/statement/loop.rs): a `for (let \u2026)` loop with all-local bindings allocated an extra persistent register that was never written and kept the `new WeakRef(t.value.rows)` argument alive across `await`. Regression: crates/pi-jsrt/tests/boa_patches.rs::for_let_loop_does_not_keep_a_dead_temporary_alive_across_await (red before the fix, green after)."
+        "obsolete-revisions was a Boa bug, fixed in vendor/boa_engine (bytecompiler/statement/loop.rs): a `for (let …)` loop with all-local bindings allocated an extra persistent register that was never written and kept the `new WeakRef(t.value.rows)` argument alive across `await`. Regression: crates/pi-jsrt/tests/boa_patches.rs::for_let_loop_does_not_keep_a_dead_temporary_alive_across_await (red before the fix, green after)."
       ]
     },
     {
@@ -277,6 +277,29 @@
         }
       ],
       "failures": []
+    },
+    {
+      "reference": "packages/chord/src/delta/draft.ts",
+      "status": "verified",
+      "rust": [
+        "crates/pi-durable-jsrt/js/internal/chord/delta/tracker.js",
+        "crates/pi-durable-jsrt/js/chord/delta/index.js",
+        "crates/pi-durable-jsrt/src/dispatch/chord/delta.rs",
+        "crates/pi-chord/src/delta/tracker.rs"
+      ],
+      "evidence": [
+        "crates/pi-durable-jsrt/examples/embedded_stock.rs --suite=packages/chord/test/delta-tracker/tracker.test.ts",
+        "crates/pi-durable-jsrt/examples/embedded_stock.rs --suite=packages/chord/test/delta.test.ts",
+        "crates/pi-durable-jsrt/examples/embedded_stock.rs --suite=packages/chord/test/delta-clone.test.ts",
+        "crates/pi-durable-jsrt/examples/embedded_stock.rs --suite=packages/chord/test/delta-tracker/retention.test.ts"
+      ],
+      "note": "Type-only: `Draft<T>` (re-exported from delta/index.ts) is the static type of a tracker's mutable view and has no runtime code. The embedded tracker port (tracker.js, types stripped) produces those drafts, with native validation via the delta.* host methods; the four suites above exercise drafts and pass embedded (70/70, 41/41, 4/4, 14/14)."
+    },
+    {
+      "reference": "packages/chord/src/delta/revision-validator.ts",
+      "status": "partial",
+      "rust": [],
+      "note": "Not ported: JsonRevisionValidator is not exported by any @earendil-works/pi-chord entry point (delta/index.ts does not re-export it) and no upstream src or test imports it; its only user is test/delta-traversal.bench.ts, a benchmark the runner does not run. So no embedded package can reach it and no test case covers it. Its checks (strict JSON values, no cycles, dense arrays, plain objects) are the same ones the native delta/json validation enforces for tracker placements and copyJson (delta.test.ts, json.test.ts), but there is no validator class or skip-validated-containers cache to map it to."
     }
   ],
   "summary": {
@@ -285,7 +308,16 @@
     "total": 227,
     "embeddedOnlyPassed": 35,
     "embeddedOnlyTotal": 35,
-    "note": "The plan counted 36 embedded-only Chord cases; delta-diff 'combines removals, append, and a shared-subtree survivor edit' became native when the identity-guided native diff landed (chord-b.json), leaving 35."
+    "note": "The plan counted 36 embedded-only Chord cases; delta-diff 'combines removals, append, and a shared-subtree survivor edit' became native when the identity-guided native diff landed (chord-b.json), leaving 35.",
+    "sourceFiles": {
+      "note": "Two source-file entries (status/rust/evidence) follow the 11 test files in `files`; they are not counted in files/passed/total.",
+      "verified": [
+        "packages/chord/src/delta/draft.ts"
+      ],
+      "partial": [
+        "packages/chord/src/delta/revision-validator.ts"
+      ]
+    }
   },
   "design": {
     "context": "JS Context objects own a native pi_chord Context (values stored natively as handles, toString native, caller cancellation mirrored into a native AbortController); JS AbortSignal/telemetry span identities stay JS. `pi-durable:internal/chord/context` exports nativeContext(context) for durable glue. Rust receives it with pi_durable_jsrt::dispatch::chord::context_from(&HostValue) (tests/chord_embedded.rs::a_js_context_crosses_to_rust_with_its_cancellation).",

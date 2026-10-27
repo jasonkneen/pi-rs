@@ -14,7 +14,6 @@ use super::{
     state::*,
     util::*,
 };
-use ordered::{OrderedMap, OrderedSet};
 use crate::{
     storage::{StorageFuture, line::eager, ready},
     timers::Timers,
@@ -22,6 +21,7 @@ use crate::{
 };
 use futures::FutureExt;
 use indexmap::{IndexMap, IndexSet};
+use ordered::{OrderedMap, OrderedSet};
 use parking_lot::Mutex;
 use pi_chord::{
     AbortController, Watch,
@@ -121,7 +121,14 @@ pub struct SchedulerOptions {
     pub on_wake: Option<Arc<dyn Fn(Wake) -> Result<()> + Send + Sync>>,
     pub settle_outcome: SettleOutcome,
     pub withdraw_inputs: WithdrawInputs,
+    /// Awaited before each step of an invocation is queued on the line: a phase's first step,
+    /// its next step after the handler returns, and an abort handler's start. A host across a
+    /// process boundary uses it to let the continuation of the caller it just answered queue its
+    /// own work first, as upstream's microtask order does. Reservation is never gated.
+    pub step_gate: Option<StepGate>,
 }
+/// See [`SchedulerOptions::step_gate`].
+pub type StepGate = Arc<dyn Fn(TaskId) -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
 impl Default for SchedulerOptions {
     fn default() -> Self {
         let models = pi_ai::models::Models::default();
@@ -137,6 +144,7 @@ impl Default for SchedulerOptions {
             on_wake: None,
             settle_outcome: Arc::new(|_, _, _| ready(Ok(()))),
             withdraw_inputs: Arc::new(|_, _| ready(Ok(()))),
+            step_gate: None,
         }
     }
 }
@@ -1538,6 +1546,7 @@ impl TaskScheduler {
             scheduler: self.clone(),
             invocation: invocation.clone(),
         });
+        self.step_gate(invocation.task).await;
         let mut next = self
             .step(&invocation, None, &definition, &mut reported)
             .await;
@@ -1569,6 +1578,7 @@ impl TaskScheduler {
             .catch_unwind()
             .await
             .unwrap_or_else(|panic| Err(crate::session::panic_error(panic)));
+            self.step_gate(invocation.task).await;
             next = self
                 .step(
                     &invocation,
@@ -1578,6 +1588,12 @@ impl TaskScheduler {
                 )
                 .await;
             drop(phase);
+        }
+    }
+    fn step_gate(&self, task: TaskId) -> futures::future::BoxFuture<'static, ()> {
+        match &self.inner.options.step_gate {
+            Some(gate) => gate(task),
+            None => Box::pin(async {}),
         }
     }
     async fn step(

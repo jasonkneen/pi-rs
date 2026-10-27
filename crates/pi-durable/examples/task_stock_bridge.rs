@@ -202,7 +202,8 @@ pub(crate) struct Hub {
     bound: bound_conversation_bridge::BoundBridge,
     codemode: codemode_vm_bridge::CodemodeBridge,
     host_timers: Mutex<HashMap<u64, DisarmTimer>>,
-    host_timer_callbacks: Mutex<HashMap<u64, pi_durable::timers::TimerCallback>>,
+    /// Host timer callbacks with the Harness that armed them.
+    host_timer_callbacks: Mutex<HashMap<u64, (u64, pi_durable::timers::TimerCallback)>>,
     transactions: Mutex<HashMap<u64, Transaction>>,
     contexts: Mutex<HashMap<u64, AbortController>>,
     phases: AtomicU64,
@@ -226,20 +227,93 @@ pub(crate) struct Hub {
     inspections: AtomicU64,
     ranges: Mutex<HashMap<u64, Arc<pi_durable::harness::context::ContextRange>>>,
     context_refs: Mutex<context_bridge::ContextRefs>,
-    /// Frames emitted so far: a turn drains cooperative work until no new frame appears.
-    emitted: AtomicU64,
+    /// The host-ack gate for native steps; see [`Hub::step_gate`].
+    turns: Mutex<HostTurns>,
+    turned: tokio::sync::Notify,
+}
+/// Frames written to the host and how many it has acknowledged after running their continuations.
+/// `open` holds the tasks whose phase turn the host is pumping synchronously: their next step runs
+/// as upstream's microtasks after a phase would. A host that never sends `host.ack` (the embedded
+/// runtime) is not gated.
+#[derive(Default)]
+struct HostTurns {
+    enabled: bool,
+    emitted: u64,
+    acked: u64,
+    /// Open phase turns by runtime handle, with the runtime's task and nesting depth.
+    open: HashMap<u64, (TaskId, u64)>,
 }
 impl Hub {
     fn emit(&self, value: JsonValue) {
         let line = value.to_string();
         let mut output = self.output.lock();
         (*output)(&line);
+        self.turns.lock().emitted += 1;
         drop(output);
-        self.emitted.fetch_add(1, Ordering::AcqRel);
         self.changed.notify_waiters();
     }
     fn call(&self, method: &str, args: JsonValue) -> StorageFuture<Option<JsonValue>> {
         self.call_context(method, args, &Context::default())
+    }
+    /// Upstream queues a step only after the continuations of a caller it answered have run.
+    /// Across the process boundary, a step waits until the host has acknowledged every frame
+    /// written before it, or while a synchronous host request is open.
+    fn step_gate(self: &Arc<Self>) -> pi_durable::harness::scheduler::StepGate {
+        let hub = Arc::downgrade(self);
+        Arc::new(move |task| {
+            let hub = hub.clone();
+            let target = hub.upgrade().map(|hub| hub.turns.lock().emitted);
+            Box::pin(async move {
+                let (Some(target), Some(hub)) = (target, hub.upgrade()) else {
+                    return;
+                };
+                loop {
+                    let turned = hub.turned.notified();
+                    tokio::pin!(turned);
+                    turned.as_mut().enable();
+                    {
+                        let turns = hub.turns.lock();
+                        if !turns.enabled
+                            || turns.open.values().any(|(open, _)| *open == task)
+                            || turns.acked >= target
+                            || hub.input_closed.load(Ordering::Acquire)
+                        {
+                            return;
+                        }
+                    }
+                    turned.await;
+                }
+            })
+        })
+    }
+    fn host_ack(&self, value: &JsonValue) {
+        let count = value["count"].as_u64().unwrap_or(0);
+        let runtime = value["runtime"].as_u64();
+        let task = match (value["open"].as_bool(), runtime) {
+            (Some(true), Some(_)) => self.runtime(value).ok().map(|r| r.task_id().untyped()),
+            _ => None,
+        };
+        let mut turns = self.turns.lock();
+        turns.enabled = true;
+        turns.acked = turns.acked.max(count);
+        match (value["open"].as_bool(), runtime) {
+            (Some(true), Some(runtime)) => {
+                if let Some(task) = task {
+                    turns.open.entry(runtime).or_insert((task, 0)).1 += 1;
+                }
+            }
+            (Some(false), Some(runtime)) => {
+                if let Some((_, depth)) = turns.open.get_mut(&runtime) {
+                    *depth -= 1;
+                    if *depth == 0 {
+                        turns.open.remove(&runtime);
+                    }
+                }
+            }
+            _ => {}
+        }
+        drop(turns);
+        self.turned.notify_waiters();
     }
     fn call_context(
         &self,
@@ -517,7 +591,9 @@ impl Hub {
         let host = self.clone();
         Arc::new(move |callback, delay, background| {
             let timer = host.next.fetch_add(1, Ordering::Relaxed);
-            host.host_timer_callbacks.lock().insert(timer, callback);
+            host.host_timer_callbacks
+                .lock()
+                .insert(timer, (harness, callback));
             let attempt = host
                 .sync(
                     "setTimer",
@@ -563,6 +639,26 @@ impl Hub {
                     as pi_durable::ConversationInit
             }),
         })
+    }
+    fn harness_session(&self, harness: u64) -> Option<Session> {
+        if let Some(session) = self.sessions.lock().get(&harness).cloned() {
+            return Some(session);
+        }
+        self.schedulers
+            .lock()
+            .get(&harness)
+            .map(TaskScheduler::session)
+    }
+    /// Wait until `session` has no ready or running native work, as upstream's microtasks finish
+    /// before a host timer runs. Bounded: a job that cannot finish without the host would
+    /// otherwise hold the reply; reaching the bound is logged, since it should not happen.
+    async fn settle(&self, session: Session, method: &str) {
+        if tokio::time::timeout(std::time::Duration::from_millis(500), session.quiescent())
+            .await
+            .is_err()
+        {
+            eprintln!("pi-durable stock bridge: {method} reply did not settle within 500ms");
+        }
     }
     fn scheduler(&self, request: &JsonValue) -> Result<TaskScheduler> {
         self.schedulers
@@ -826,6 +922,7 @@ impl Hub {
                         host.created(harness, tx, record)
                     }));
                 }
+                options.step_gate = Some(self.step_gate());
                 let host = self.clone();
                 options.on_report = Some(Arc::new(move |error, info| {
                     host.emit(object([
@@ -1009,7 +1106,14 @@ impl Hub {
             "waitForIdle" => {
                 let scheduler = self.scheduler(&request)?;
                 scheduler.resume()?;
-                mapped(scheduler.wait_for_idle(field(&request, "conversation")?, &context))
+                let operation = scheduler.wait_for_idle(field(&request, "conversation")?, &context);
+                let hub = self.clone();
+                Box::pin(async move {
+                    operation.await?;
+                    // Idleness settles (retention timers armed) in the same turn as upstream.
+                    hub.settle(scheduler.session(), "waitForIdle").await;
+                    Ok(Some(encode(&())))
+                })
             }
             "appendEntry" => {
                 let tx = self.transaction(&request)?;
@@ -1209,7 +1313,7 @@ impl Hub {
                     // cooperative hops; keep draining while they still produce frames, so a waiter
                     // the host is about to observe is answered before the host's next timer.
                     for _ in 0..32 {
-                        let before = self.emitted.load(Ordering::Acquire);
+                        let before = self.turns.lock().emitted;
                         let (send, receive) = tokio::sync::oneshot::channel();
                         owner.spawn(async move {
                             let _ = send.send(());
@@ -1217,7 +1321,7 @@ impl Hub {
                         receive
                             .await
                             .map_err(|error| Error::message(error.to_string()))?;
-                        if self.emitted.load(Ordering::Acquire) == before {
+                        if self.turns.lock().emitted == before {
                             break;
                         }
                     }
@@ -1229,8 +1333,13 @@ impl Hub {
                 let timer = field(&request, "timer")?;
                 Box::pin(async move {
                     let callback = host.host_timer_callbacks.lock().remove(&timer);
-                    if let Some(callback) = callback {
+                    if let Some((harness, callback)) = callback {
                         callback();
+                        // A host timer callback runs to completion, its microtasks included, before
+                        // the host's next check (re-arming timers the callback disarmed).
+                        if let Some(session) = host.harness_session(harness) {
+                            host.settle(session, "hostTimerFire").await;
+                        }
                     }
                     Ok(None)
                 })
@@ -1728,6 +1837,8 @@ async fn main() {
         writeln!(output, "{line}").unwrap();
         output.flush().unwrap();
     }));
+    // Offer the host-ack step gate; a host that never acknowledges is not gated.
+    hub.emit(object([("type", encode(&"host.acks"))]));
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         let (send, lane) = spawn_lane(&hub, &runtime);
@@ -1752,7 +1863,6 @@ pub(crate) fn new_hub(output: Output) -> Arc<Hub> {
         phase_serials: Mutex::new(HashMap::new()),
         abort_receipts: Mutex::new(HashMap::new()),
         changed: tokio::sync::Notify::new(),
-        emitted: AtomicU64::new(0),
         input_closed: AtomicBool::new(false),
         adoptions: Mutex::new(HashMap::new()),
         schedulers: Mutex::new(HashMap::new()),
@@ -1787,6 +1897,8 @@ pub(crate) fn new_hub(output: Output) -> Arc<Hub> {
         hook_calls: AtomicU64::new(0),
         ranges: Mutex::new(HashMap::new()),
         context_refs: Mutex::new(context_bridge::ContextRefs::default()),
+        turns: Mutex::default(),
+        turned: tokio::sync::Notify::new(),
         prompt: prompt_bridge::PromptBridge::default(),
         registry: registry_bridge::RegistryBridge::default(),
         graph: graph_bridge::GraphBridge::default(),
@@ -1836,6 +1948,10 @@ pub(crate) fn receive(
     value: JsonValue,
 ) {
     match value["type"].to_utf8().as_deref() {
+        Some("host.ack") => {
+            hub.host_ack(&value);
+            return;
+        }
         Some("codemode.vmEvent") => {
             hub.codemode_event(&value).unwrap();
             return;
@@ -1935,6 +2051,7 @@ pub(crate) fn close_input(hub: &Hub) {
     {
         let mut pending = hub.pending.lock();
         hub.input_closed.store(true, Ordering::Release);
+        hub.turned.notify_waiters();
         for (_, waiter) in pending.drain() {
             let error = Err(Error::message("Test transport is closed"));
             match waiter {

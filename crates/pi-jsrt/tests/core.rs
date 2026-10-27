@@ -372,7 +372,8 @@ async fn runaway_scripts_are_contained() {
     let err = rt.eval("let i = 0; while (true) { i++; }").await.unwrap_err();
     assert!(err.to_string().to_lowercase().contains("loop"), "{err}");
     let err = rt.eval("function f(n) { return f(n + 1) + 1; } f(0)").await.unwrap_err();
-    assert!(err.to_string().contains("recursive"), "{err}");
+    // Node's stack overflow error (vendor/boa_engine/PATCH.md: catchable, as in V8).
+    assert!(err.to_string().contains("Maximum call stack size exceeded"), "{err}");
     // The runtime is still usable afterwards.
     assert_eq!(rt.eval("1 + 1").await.unwrap(), json!(2));
 }

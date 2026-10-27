@@ -212,7 +212,7 @@ export class CodemodeSandboxBase {
         "codemode.sdk.execute",
         this.#native,
         code,
-        { timeoutMs: options.timeoutMs, store: serializeStore(options.store) },
+        { timeoutMs: options.timeoutMs, store: serializeStore(options.store), timezone: backend.kind === "remote" ? undefined : process.env.TZ },
         controller,
       ));
     } finally {
@@ -332,6 +332,7 @@ export async function serveCodemodeRemote(request, exchange, options = {}) {
     maxInterruptBudget: options.maxInterruptBudget,
     maxMemoryLimitBytes: options.maxMemoryLimitBytes,
     loopIterationLimit: options.loopIterationLimit,
+    timezone: process.env.TZ,
   });
 }
 

@@ -562,7 +562,10 @@ async fn arrows_that_do_not_use_this_do_not_retain_the_receiver() {
         class Base { hi() { return "base"; } }
         class Derived extends Base { constructor() { super(); this.h = () => super.hi() + (this instanceof Derived); } }
         function Target() { this.t = () => new.target === Target; }
-        const semantics = [new Derived().h(), new Target().t(), (function () { return (() => this)(); }).call(5) == 5];
+        const nested = { m() { return (() => () => (async () => () => this)())(); } };
+        class Nests { constructor() { this.n = 7; } read() { return ((e) => [1].map(() => this.n + e))(1)[0]; } }
+        const semantics = [new Derived().h(), new Target().t(), (function () { return (() => this)(); }).call(5) == 5,
+          (await nested.m()())() === nested, new Nests().read()];
         return { status, semantics };
     })()"#,
         )
@@ -572,7 +575,33 @@ async fn arrows_that_do_not_use_this_do_not_retain_the_receiver() {
         value,
         json!({
             "status": { "Captures": "collected", "Nothing": "collected", "Plain": "collected", "UsesThis": "retained" },
-            "semantics": ["basetrue", true, true],
+            "semantics": ["basetrue", true, true, true, 8],
         })
     );
+}
+
+/// Boa ended deep recursion with an uncatchable engine error, and a handler that caught an error
+/// thrown deep in the stack kept the unwound frames' stack space, so the next calls overflowed.
+/// V8 and QuickJS throw a `RangeError` the script can catch and then carry on.
+#[tokio::test]
+async fn deep_recursion_throws_a_catchable_range_error_and_unwinds() {
+    let rt = JsRuntime::new(RuntimeOptions::default()).unwrap();
+    for wrapper in ["(() => {BODY})()", "(async () => {BODY})()"] {
+        let body = r#"
+            let depth = 0;
+            function dive() { depth++; dive(); }
+            function climb(n) { return n === 0 ? 0 : 1 + climb(n - 1); }
+            const caught = [];
+            for (let i = 0; i < 3; i++) {
+                depth = 0;
+                try { dive(); } catch (error) { caught.push([error instanceof RangeError, error.message, depth > 1000]); }
+            }
+            function thrower(n) { if (n === 0) throw new Error("deep"); thrower(n - 1); }
+            for (let i = 0; i < 50; i++) { try { thrower(2000); } catch {} }
+            return [caught, climb(2000)];
+        "#;
+        let value = rt.eval(wrapper.replace("BODY", body)).await.unwrap();
+        let entry = json!([true, "Maximum call stack size exceeded", true]);
+        assert_eq!(value, json!([[entry.clone(), entry.clone(), entry], 2000]), "{wrapper}");
+    }
 }

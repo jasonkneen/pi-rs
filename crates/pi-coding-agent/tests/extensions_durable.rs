@@ -89,6 +89,7 @@ async fn extension_imports_every_embedded_subpath() {
             "@earendil-works/pi-durable/storage/sqlite", "@earendil-works/pi-durable/storage/sqlite/node",
             "@earendil-works/pi-durable/testing", "@earendil-works/chord", "@earendil-works/chord/context", "@earendil-works/chord/output",
             "@earendil-works/chord/delta", "@earendil-works/chord/sqlite", "@earendil-works/chord/sqlite/node",
+            "@earendil-works/pi-telemetry", "@earendil-works/pi-telemetry/render",
         ];
         export default async function (pi) {
             const out = {};

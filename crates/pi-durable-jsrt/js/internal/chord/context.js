@@ -8,32 +8,9 @@
 // with the JS one.
 
 import { call, ref } from "pi-durable:bridge";
-
-/**
- * pi-telemetry's shared no-op context when the host can resolve the package (its identity is
- * observable: `context.telemetry === NOOP_TELEMETRY_CONTEXT`), else an equivalent local one.
- */
-const NOOP_TELEMETRY_CONTEXT = await import("@earendil-works/pi-telemetry").then(
-  (telemetry) => telemetry.NOOP_TELEMETRY_CONTEXT,
-  () => localNoopTelemetry(),
-);
-
-function localNoopTelemetry() {
-  const counter = Object.freeze({ add: () => {} });
-  const histogram = Object.freeze({ record: () => {} });
-  const metrics = Object.freeze({ counter: () => counter, upDownCounter: () => counter, histogram: () => histogram });
-  const span = {
-    metrics,
-    propagation: undefined,
-    startSpan: async (_options, callback) => callback(span),
-    addLink: () => {},
-    addEvent: () => {},
-    setAttributes: () => {},
-    setStatus: () => {},
-  };
-  span.propagation = Object.freeze({ inject: () => undefined, extract: () => span });
-  return Object.freeze(span);
-}
+// The embedded pi-telemetry (js/pi-telemetry): its shared no-op context, whose identity is
+// observable (`context.telemetry === NOOP_TELEMETRY_CONTEXT`).
+import { NOOP_TELEMETRY_CONTEXT } from "@earendil-works/pi-telemetry";
 
 const nativeKeys = new Map();
 

@@ -174,8 +174,15 @@ function dispatch(frame, delivered = false, held = undefined) {
   frame.error ? waiter.reject(failure(frame.error)) : waiter.resolve(frame.missing ? undefined : frame.value);
 }
 
+// Frames taken from the service and not dispatched yet, oldest first. A frame's dispatch may make
+// a synchronous request whose wait delivers more frames; that nested delivery must first dispatch
+// the frames still pending here (a synchronous callback the service waits on can be among them),
+// or the service and the nested request wait on each other.
+const backlog = [];
+
 function deliver(frames) {
-  for (const text of frames) dispatch(JSON.parse(text));
+  for (const text of frames) backlog.push(text);
+  while (backlog.length !== 0) dispatch(JSON.parse(backlog.shift()));
 }
 
 /** Runs on the JS thread when the service queued frames. */

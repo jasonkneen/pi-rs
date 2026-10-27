@@ -39,7 +39,16 @@ struct State {
 struct Inner<B> {
     backend: B,
     state: Mutex<State>,
+    /// Where operations run (see [`IdbSpawner`]); the default when `None`.
+    spawner: Option<IdbSpawner>,
 }
+/// Runs one admitted storage operation to completion. An embedder whose IndexedDB objects
+/// live on one thread with auto-committing transactions (an embedded JS engine) polls the
+/// operations itself, so each request is issued while its transaction is still active.
+#[cfg(not(target_arch = "wasm32"))]
+pub type IdbSpawner = Arc<dyn Fn(futures::future::BoxFuture<'static, ()>) + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub type IdbSpawner = Arc<dyn Fn(futures::future::LocalBoxFuture<'static, ()>)>;
 /// Durable storage over one IndexedDB connection.
 pub struct IndexedDbStorage<B: IdbBackend> {
     inner: Arc<Inner<B>>,
@@ -160,6 +169,13 @@ impl<B: IdbBackend> IndexedDbStorage<B> {
     /// Adopt an opened connection after checking its durable metadata row, as
     /// `IndexedDbStorage.open()` does. The connection is closed on failure.
     pub async fn from_backend(backend: B) -> Result<Self> {
+        Self::from_backend_with(backend, None).await
+    }
+    /// [`Self::from_backend`] with operations run by `spawner`.
+    pub async fn from_backend_with_spawner(backend: B, spawner: IdbSpawner) -> Result<Self> {
+        Self::from_backend_with(backend, Some(spawner)).await
+    }
+    async fn from_backend_with(backend: B, spawner: Option<IdbSpawner>) -> Result<Self> {
         let checked = async {
             let tx = backend.transaction(&[META], IdbMode::ReadOnly)?;
             let result = tx.get(META, META_KEY.into()).await;
@@ -176,6 +192,7 @@ impl<B: IdbBackend> IndexedDbStorage<B> {
                         drained: Vec::new(),
                         closing: None,
                     }),
+                    spawner,
                 }),
             }),
             Err(error) => {
@@ -186,6 +203,40 @@ impl<B: IdbBackend> IndexedDbStorage<B> {
     }
     pub fn backend(&self) -> &B {
         &self.inner.backend
+    }
+    /// Run an operation through the spawner when there is one, else as the platform does.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn spawn<T: Send + 'static>(
+        &self,
+        job: impl Future<Output = Result<T>> + Send + 'static,
+    ) -> StorageFuture<T> {
+        let Some(spawner) = &self.inner.spawner else {
+            return spawn(job);
+        };
+        let (send, receive) = oneshot::channel();
+        spawner(Box::pin(async move {
+            let _ = send.send(job.await);
+        }));
+        Box::pin(async move {
+            receive
+                .await
+                .map_err(|_| Error::message("IndexedDB operation was dropped"))?
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn spawn<T: 'static>(&self, job: impl Future<Output = Result<T>> + 'static) -> StorageFuture<T> {
+        let Some(spawner) = &self.inner.spawner else {
+            return spawn(job);
+        };
+        let (send, receive) = oneshot::channel();
+        spawner(Box::pin(async move {
+            let _ = send.send(job.await);
+        }));
+        Box::pin(AssertSend(async move {
+            receive
+                .await
+                .map_err(|_| Error::message("IndexedDB operation was dropped"))?
+        }))
     }
     fn assert_open(&self) -> Result<()> {
         if self.inner.state.lock().closed {
@@ -216,7 +267,7 @@ impl<B: IdbBackend> IndexedDbStorage<B> {
             Ok(begun) => begun,
             Err(error) => return failed(error),
         };
-        spawn(async move {
+        self.spawn(async move {
             let _active = active;
             let result = operation(&tx).await;
             settle(tx, result).await
@@ -397,7 +448,7 @@ impl<B: IdbBackend> Storage for IndexedDbStorage<B> {
             Err(error) => return ready(Err(error)),
         };
         let writes = writes.to_vec();
-        spawn(async move {
+        self.spawn(async move {
             let _active = active;
             let result = commit_in(&tx, &writes, actions).await;
             let seq = settle(tx, result).await?;
@@ -837,12 +888,12 @@ impl<B: IdbBackend> Storage for IndexedDbStorage<B> {
                 let closing = closing.shared();
                 state.closing = Some(closing.clone());
                 // Close even when nobody waits, as the reference's eager promise does.
-                drop(spawn(closing.clone()));
+                drop(self.spawn(closing.clone()));
                 closing
             }
         };
         drop(state);
-        spawn(closing)
+        self.spawn(closing)
     }
 }
 

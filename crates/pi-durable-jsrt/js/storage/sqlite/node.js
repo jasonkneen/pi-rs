@@ -2,7 +2,7 @@
 // upstream) and `openNodeSqliteStorage` over the in-process service's native SQLite store
 // (pi-durable:internal/sqlite-store).
 export { NodeSqliteDatabase, openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
-export { openNodeSqliteStorage, nativeSqliteHandle } from "pi-durable:internal/sqlite-store";
+export { openNodeSqliteStorage } from "pi-durable:internal/sqlite-store";
 import { nativeSqliteHandle } from "pi-durable:internal/sqlite-store";
 import { registerNativeStorage } from "pi-durable:internal/native-storage";
 

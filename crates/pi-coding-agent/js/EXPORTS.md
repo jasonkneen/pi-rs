@@ -45,6 +45,9 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 | `@earendil-works/chord/sqlite/node` | 2 | 2 | 0 | 0 |
 | `@earendil-works/chord/sqlite/cloudflare` | 1 | 1 | 0 | 0 |
 | `@earendil-works/chord/package.json` | 1 | 1 | 0 | 0 |
+| `@earendil-works/pi-telemetry` | 7 | 7 | 0 | 0 |
+| `@earendil-works/pi-telemetry/render` | 1 | 1 | 0 | 0 |
+| `@earendil-works/pi-telemetry/testing` | 1 | 0 | 0 | 1 |
 
 ## How the modules are provided
 
@@ -56,6 +59,7 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 | `@earendil-works/pi-tui` | `pi-tui.js` | JS components (Container, Box, Text, SelectList, SettingsList, Image, stacks, ScrollView, MouseRegion, autocomplete, StdinBuffer, KeybindingsManager); Input/Editor/Markdown/Loader backed by Rust components; colors, terminal images, latex, program status, width/wrapping utilities backed by `pi_tui`. `Marked` is the real marked 18.0.11 (`scripts/vendor-marked.mjs`). Mouse events reach JS components (`handleMouse`, routed by Container/Box like TS). |
 | `@earendil-works/pi-coding-agent` | `pi-coding-agent.js` | Tool factories over the Rust built-in tools; truncation, frontmatter, compaction (`compact`, summaries, cut points), session-tree, skills, diff, shell, CLI parsing, image and event-bus helpers backed by Rust; theme helpers over the live Rust theme; `CustomEditor` backed by the Rust CustomEditor. |
 | `@earendil-works/pi-durable[/…]`, `@earendil-works/chord[/…]` | `crates/pi-durable-jsrt/js/**` (installed by `pi_durable_jsrt::install` in the extension runtime) | Native pi-durable and pi-chord: Session/Tx/documents/storage (memory, JSONL, SQLite, IndexedDB), Harness/registry/tasks, environments, built-in tools, images (native Photon), code mode, tool search, conformance drivers, Chord context/output/delta/sqlite. JS keeps only what must stay JS: definition callbacks, tool `execute`/render/hook callbacks, the delta `track` draft proxy, error classes. `tests/extensions_durable.rs` runs a Session commit/read and a faux Harness turn from an extension. Upstream test files run unchanged against the same modules (`porting/durable/mappings/embedded-*.json`). |
+| `@earendil-works/pi-telemetry` (+ `/render`) | `crates/pi-durable-jsrt/js/pi-telemetry/*` | `InMemoryTelemetryContext` and `renderTrace` over the native pi-telemetry crate (spans, carriers, links, events, statuses, measurements, store queries; the JS clocks drive its timestamps); the no-op capabilities and schema helpers are upstream's JS. Served with the embedded packages so they need nothing from `node_modules`. |
 
 ## Notes on behavior
 
@@ -852,3 +856,21 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 ## `@earendil-works/chord/package.json`
 
 - [x] `default`
+
+## `@earendil-works/pi-telemetry`
+
+- [x] `InMemoryTelemetryContext`: native recorder
+- [x] `NOOP_TELEMETRY_CONTEXT`
+- [x] `NOOP_TELEMETRY_METRICS`
+- [x] `NOOP_TELEMETRY_PROPAGATION`
+- [x] `createTypedMetrics`
+- [x] `createTypedSpanStarter`
+- [x] `defineTelemetrySchema`
+
+## `@earendil-works/pi-telemetry/render`
+
+- [x] `renderTrace`: native `render_trace`
+
+## `@earendil-works/pi-telemetry/testing`
+
+- [ ] `createTelemetryAdapterConformance`: not served; no durable or chord code or test imports it (the native suite is `pi_telemetry::testing::create_telemetry_adapter_conformance`)

@@ -76,6 +76,8 @@ pub(crate) struct State {
     idle_ms: Cell<f64>,
     /// `process.nextTick` callbacks are queued (see [`run_microtasks`]).
     ticks_pending: Cell<bool>,
+    /// The runtime's timezone, shared with [`Hooks`]; `ops.setEnv("TZ", …)` changes it.
+    pub(crate) timezone: Rc<RefCell<Option<jiff::tz::TimeZone>>>,
     /// Events posted by I/O tasks that have not run yet (see [`Poster`]).
     queued: Arc<std::sync::atomic::AtomicUsize>,
     /// Waiters for [`State::alive`] to become false (see `JsRuntime::wait_idle`).
@@ -416,7 +418,22 @@ pub(crate) fn report(ctx: &mut Context, kind: &str, err: &Error) {
 // Host hooks (rejection tracking)
 // ---------------------------------------------------------------------------
 
-pub(crate) struct Hooks;
+pub(crate) struct Hooks {
+    /// The runtime's timezone (`process.env.TZ`), `None` for the host's.
+    timezone: Rc<RefCell<Option<jiff::tz::TimeZone>>>,
+}
+
+/// A `TZ` value as a timezone, as the C library reads it: an IANA name (with an optional leading
+/// `:`) or a POSIX rule; anything else, including the empty string, is UTC.
+pub(crate) fn timezone_named(tz: &str) -> jiff::tz::TimeZone {
+    let name = tz.strip_prefix(':').unwrap_or(tz);
+    if name.is_empty() {
+        return jiff::tz::TimeZone::UTC;
+    }
+    jiff::tz::TimeZone::get(name)
+        .or_else(|_| jiff::tz::TimeZone::posix(name))
+        .unwrap_or(jiff::tz::TimeZone::UTC)
+}
 
 /// The async context jobs and timers carry: the AsyncLocalStorage frame (a JS value, `undefined`
 /// for the empty frame) and the async_hooks execution/trigger ids. It is captured when a promise
@@ -482,6 +499,14 @@ thread_local! {
 }
 
 impl HostHooks for Hooks {
+    fn local_timezone_offset_seconds(&self, unix_time_seconds: i64) -> i32 {
+        let timezone = self.timezone.borrow();
+        match (timezone.as_ref(), jiff::Timestamp::from_second(unix_time_seconds)) {
+            (Some(timezone), Ok(at)) => timezone.to_offset(at).seconds(),
+            _ => boa_engine::context::DefaultHooks.local_timezone_offset_seconds(unix_time_seconds),
+        }
+    }
+
     fn make_job_callback(&self, callback: JsFunction, context: &mut Context) -> boa_engine::job::JobCallback {
         let Some(st) = context.get_data::<Rc<State>>().cloned() else {
             return boa_engine::job::JobCallback::new(callback, ());
@@ -1380,10 +1405,12 @@ pub(crate) struct ThreadInit {
 pub(crate) fn thread_main(init: ThreadInit, ready: std::sync::mpsc::SyncSender<Result<(), Error>>) {
     let ThreadInit { rt, shared, tokio, tx, rx, cwd } = init;
     let loader = Rc::new(crate::loader::Loader::new(shared.clone()));
+    // `process.env.TZ` is the runtime's timezone, as in Node (see `ops.setEnv`).
+    let timezone = Rc::new(RefCell::new(shared.env.get("TZ").map(|tz| timezone_named(tz))));
     let mut ctx = match Context::builder()
         .job_executor(Rc::new(Executor::default()))
         .module_loader(loader.clone())
-        .host_hooks(Rc::new(Hooks))
+        .host_hooks(Rc::new(Hooks { timezone: timezone.clone() }))
         .build()
     {
         Ok(c) => c,
@@ -1424,6 +1451,7 @@ pub(crate) fn thread_main(init: ThreadInit, ready: std::sync::mpsc::SyncSender<R
         async_hook: RefCell::default(),
         in_async_hook: Cell::new(false),
         ticks_pending: Cell::new(false),
+        timezone,
         loop_start_ms: Cell::new(0.0),
         idle_ms: Cell::new(0.0),
         idle_waiters: RefCell::default(),

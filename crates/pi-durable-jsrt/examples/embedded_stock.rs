@@ -240,12 +240,29 @@ fn routing(
             "pi-durable:internal/photon".to_string(),
         ));
     }
+    // Test-side dependencies upstream declares but the reference checkout may lack, installed
+    // at upstream's pin under this crate (the reference stays read-only): `TEST_DEPENDENCIES`.
+    for (spec, entry) in TEST_DEPENDENCIES {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(entry);
+        if file.is_file() {
+            aliases.push((spec.to_string(), file.display().to_string()));
+        }
+    }
     (aliases, stubs)
 }
 
+/// `(specifier, entry under this crate)`: test-side dependencies of upstream test files, at
+/// upstream's pinned version (`tests/indexeddb/package.json`, `npm ci` there).
+const TEST_DEPENDENCIES: &[(&str, &str)] = &[(
+    "fake-indexeddb",
+    "tests/indexeddb/node_modules/fake-indexeddb/build/esm/index.js",
+)];
+
 /// Dependencies the tests load as their pinned TypeScript sources, like the stock gate's
 /// `source` condition (their built `dist/` is not part of the pinned tree).
-const SOURCE_PACKAGES: &[&str] = &["packages/ai", "packages/telemetry"];
+/// `@earendil-works/pi-telemetry` is not here: the embedded packages serve it
+/// (`js/pi-telemetry/`, over the native pi-telemetry crate), so no upstream telemetry source runs.
+const SOURCE_PACKAGES: &[&str] = &["packages/ai"];
 
 /// Files that never reach the durable runtime, so no native call is expected: `(file, why)`.
 const NO_NATIVE: &[(&str, &str)] = &[(
@@ -378,6 +395,10 @@ fn run_mode(args: &Args, package: &Package, retention: Option<String>) -> ModeRe
                 pi_jsrt::Error::Js(e) => e.stack.clone().unwrap_or_else(|| e.to_string()),
                 other => other.to_string(),
             };
+            // Also live, so a trace (`PI_DURABLE_NATIVE_TRACE=1`) shows where it happened.
+            if std::env::var_os("PI_DURABLE_NATIVE_TRACE").is_some() {
+                eprintln!("[uncaught] {kind}: {text}");
+            }
             sink.lock().push(format!("{kind}: {text}"));
         })),
         expose_gc: true,
@@ -652,6 +673,10 @@ fn main() {
             "rule": "<name> -> src/index.ts; <name>/<sub> -> src/<sub>.ts else src/<sub>/index.ts (stock resolver plugin)",
             "pinnedClean": true,
         },
+        "testDependencies": TEST_DEPENDENCIES
+            .iter()
+            .map(|(spec, entry)| json!({ "specifier": spec, "entry": format!("crates/pi-durable-jsrt/{entry}"), "pin": "tests/indexeddb/package-lock.json" }))
+            .collect::<Vec<_>>(),
         "modes": results,
     });
     if let Err(e) = std::fs::write(

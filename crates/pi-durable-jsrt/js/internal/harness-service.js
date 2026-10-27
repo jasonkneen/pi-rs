@@ -7,7 +7,7 @@
 import { describeTelemetry } from "pi-durable:internal/telemetry";
 import { installSessionBinding, getDefaultDocumentRetention } from "pi-durable:internal/src/durable/session/session";
 import { transactionProbes } from "pi-durable:internal/src/durable/session/transaction";
-import { nativeMemoryHandle } from "@earendil-works/pi-durable/storage/memory";
+import { nativeMemoryHandle } from "pi-durable:internal/memory-storage";
 import { nativeStorageHandle } from "pi-durable:internal/native-storage";
 import { environmentContext } from "pi-durable:internal/env-signals";
 import { nativeTimer } from "pi-durable:internal/src/durable/timers";
@@ -806,6 +806,21 @@ nativeTransport.register("session.retention", (id) => {
   const value = sessions.get(id).retention();
   return typeof value === "number" && !Number.isFinite(value) ? String(value) : value ?? null;
 });
+// One callback for the clock and the retention of a cache bookkeeping step (session_bridge's
+// `clock_reader`); a read that throws is null, and the kernel falls back as for each alone.
+nativeTransport.register("session.clock", (id) => {
+  const held = sessions.get(id);
+  const number = (value) => (typeof value === "number" && !Number.isFinite(value) ? String(value) : value ?? null);
+  let now = null;
+  let retention = null;
+  try {
+    now = number(held.now());
+  } catch {}
+  try {
+    retention = number(held.retention());
+  } catch {}
+  return { now, retention };
+});
 nativeTransport.register("session.conversationCreated", (args) => captureChange(args.tx, (tx) => sessions.get(args.harness).session.deref().conversationCreated(tx, args.record)));
 nativeTransport.register("session.closeListener", (id) => listenerResult(objectFor(id)()));
 nativeTransport.register("session.beforeClose", (id) => sessions.get(id).session.deref().beforeClose());
@@ -814,7 +829,7 @@ installSessionBinding((session, storage, now, retention, setTimer, readOnly) => 
   storages.set(storageId, storage);
   const expected = nativeTransport.nextId;
   sessions.set(expected, { session: new WeakRef(session), now, retention, setTimer });
-  const id = nativeTransport.sync("session.open", { storage: storageId, nativeMemory: transactionProbes ? undefined : nativeMemoryHandle(storage), readOnly, hostTimers: true, transactionProbes });
+  const id = nativeTransport.sync("session.open", { storage: storageId, nativeMemory: transactionProbes ? undefined : nativeMemoryHandle(storage), readOnly, hostTimers: true, transactionProbes, clock: true });
   let closed;
   return {
     ...documents({ harness: id }, session),

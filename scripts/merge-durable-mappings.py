@@ -72,7 +72,8 @@ def gather():
             if not reference:
                 continue
             claim = claims[reference]
-            if name.startswith("embedded-"):
+            # An embedded mapping's entry with `rust` maps a source file (status/rust/evidence), not a suite run.
+            if name.startswith("embedded-") and "rust" not in entry:
                 embedded(claim, name, entry)
             elif "cases" in entry:
                 for case in entry["cases"]:
@@ -81,6 +82,7 @@ def gather():
                 rust = [r for r in map(rust_file, entry.get("rust") or []) if r]
                 if entry["status"] == "verified":
                     claim.ok(name, rust)
+                    claim.evidence.extend(entry.get("evidence") or [])
                 else:
                     claim.bad(name, entry.get("note") or f"mapped as {entry['status']}")
         for reference, entry in (document.get("notApplicable") or {}).items() if isinstance(document.get("notApplicable"), dict) else []:

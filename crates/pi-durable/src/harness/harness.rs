@@ -73,6 +73,8 @@ pub struct HarnessOptions {
     pub now: Option<HostClock>,
     pub set_timer: Option<SetTimer>,
     pub on_wake: Option<Arc<dyn Fn(Wake) -> Result<()> + Send + Sync>>,
+    /// See [`SchedulerOptions::step_gate`](super::scheduler::SchedulerOptions::step_gate).
+    pub step_gate: Option<super::scheduler::StepGate>,
     pub on_report: Option<HarnessReport>,
     pub telemetry: ContextRef,
     pub read_only: bool,
@@ -96,6 +98,7 @@ impl HarnessOptions {
             now: None,
             set_timer: None,
             on_wake: None,
+            step_gate: None,
             on_report: None,
             telemetry: pi_telemetry::noop_telemetry_context(),
             read_only: false,
@@ -387,6 +390,7 @@ impl Harness {
                 }),
                 conversation: Some(conversation),
                 on_wake: options.on_wake,
+                step_gate: options.step_gate,
                 telemetry: options.telemetry.clone(),
                 on_report: Arc::new(move |error, info, context| {
                     scheduler_report(error, info, context)

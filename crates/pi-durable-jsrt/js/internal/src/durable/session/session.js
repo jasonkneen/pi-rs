@@ -41,15 +41,10 @@ export function installSessionBinding(binding) {
   bind = binding;
 }
 
-/** The retention reader handed to the binding; built outside the constructor so it holds no `this`. */
-function retentionReader(retention) {
-  return () => retention() ?? defaultRetention;
-}
-
 export class SessionImpl {
   constructor(storage, now = Date.now, retention = () => undefined, setTimer = defaultTimer, readOnly = false) {
     if (bind === undefined) throw new Error("Native Session transport was not installed");
-    this.binding = bind(this, storage, now, retentionReader(retention), setTimer, readOnly);
+    this.binding = bind(this, storage, now, () => retention() ?? defaultRetention, setTimer, readOnly);
   }
 
   commit(callback, context) {

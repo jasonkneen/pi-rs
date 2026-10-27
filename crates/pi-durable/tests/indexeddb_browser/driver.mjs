@@ -22,6 +22,8 @@ try{
  }
  console.log(`Session over IndexedDbStorage (executor on the microtask queue): concurrent commits, snapshot, close, reopen ok (conversation ${out.session.conversation})`);
  console.log(`Harness turn over IndexedDbStorage (faux provider, tool call, timer-paced stream, close/reopen): transcript ${out.harness.transcript.join(" > ")}`);
+ assert.equal(out.timers.cleared,6,"dropped wasm sleeps must clear their setTimeout (4 dropped + 2 timeouts), fired ones none");
+ console.log(`wasm timer seams: ${out.timers.cleared} unfired sleeps cleared their setTimeout on drop; fired sleeps cleared none`);
  // Rows the Rust adapter wrote, as browser JavaScript reads them, equal the reference rows.
  assert.deepStrictEqual(out.rustWritten,fixture.finalStores);
  console.log(`Chrome ${browser.version()}: ${out.rust.differentialChecks} browser/model differential checks; Rust-written stores equal reference (${Object.values(fixture.finalStores).reduce((n,s)=>n+s.rows.length,0)} rows, schema incl.); Rust read ${out.js.jsWrittenRows} JS-written rows`);

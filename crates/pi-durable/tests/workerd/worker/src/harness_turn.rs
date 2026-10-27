@@ -19,7 +19,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
-use wasm_bindgen::{JsCast, prelude::*};
+use wasm_bindgen::prelude::*;
 
 const PREFIX: &str = "harness_turn_";
 
@@ -31,12 +31,6 @@ fn fail(error: impl std::fmt::Display) -> JsValue {
 }
 fn check(ok: bool, what: impl Into<String>) -> Result<()> {
     if ok { Ok(()) } else { Err(Error::message(what)) }
-}
-fn step(what: &str) {
-    let console = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("console")).unwrap_or(JsValue::UNDEFINED);
-    if let Ok(log) = js_sys::Reflect::get(&console, &JsValue::from_str("log")).and_then(|f| f.dyn_into::<js_sys::Function>()) {
-        let _ = log.call1(&console, &JsValue::from_str(&format!("harness-turn: {what}")));
-    }
 }
 fn context() -> Context {
     Context::default()
@@ -98,37 +92,27 @@ async fn open(storage: JsValue, calls: Arc<AtomicUsize>) -> Result<(Arc<dyn Stor
     Ok((sql, harness))
 }
 
-async fn begin(storage: JsValue, stop: u32) -> Result<String> {
-    std::panic::set_hook(Box::new(|info| step(&format!("panic: {info}"))));
+async fn begin(storage: JsValue) -> Result<String> {
     let calls = Arc::new(AtomicUsize::new(0));
     let (_, harness) = open(storage, calls.clone()).await?;
-    step("opened");
-    if stop == 1 { harness.close(&context()).await?; return Ok("{}".into()); }
     let root = harness.root(agent(), &context()).await?;
-    step("root");
-    if stop == 2 { harness.close(&context()).await?; return Ok("{}".into()); }
     let submission = root.submit(SubmissionDraft::input("Where are my notes?"), &context()).await?;
-    step("submitted");
     let settled = submission.wait(&context()).await?;
-    step("settled");
     check(settled.state.status() == SubmissionStatus::Done, format!("submission settled as {:?}", settled.state.status()))?;
     check(calls.load(Ordering::SeqCst) == 1, "the tool ran once")?;
     let entries = root.entries(ConversationEntryQuery::default(), 20, None, &context()).await?;
-    step("entries");
     let result = serde_json::json!({
         "root": root.id.get(),
         "submission": submission.id.get(),
         "transcript": kinds(&entries),
     });
     harness.close(&context()).await?;
-    step("closed");
     Ok(result.to_string())
 }
 
 async fn resume(storage: JsValue, root_id: f64, submission_id: f64, transcript: Vec<String>) -> Result<String> {
     let calls = Arc::new(AtomicUsize::new(0));
     let (sql, harness) = open(storage, calls.clone()).await?;
-    step("reopened");
     let root = harness.root(agent(), &context()).await?;
     check(root.id.get() as f64 == root_id, "the same root conversation")?;
     let entries = root.entries(ConversationEntryQuery::default(), 20, None, &context()).await?;
@@ -148,8 +132,8 @@ async fn resume(storage: JsValue, root_id: f64, submission_id: f64, transcript: 
 }
 
 #[wasm_bindgen(js_name = harnessTurnBegin)]
-pub async fn harness_turn_begin(storage: JsValue, stop: Option<u32>) -> std::result::Result<String, JsValue> {
-    begin(storage, stop.unwrap_or(0)).await.map_err(fail)
+pub async fn harness_turn_begin(storage: JsValue) -> std::result::Result<String, JsValue> {
+    begin(storage).await.map_err(fail)
 }
 #[wasm_bindgen(js_name = harnessTurnResume)]
 pub async fn harness_turn_resume(

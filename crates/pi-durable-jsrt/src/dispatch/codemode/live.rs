@@ -204,6 +204,19 @@ impl CodemodeRemote for JsRemote {
     }
 }
 
+/// Admission releases started by VM thread exits and not finished yet.
+#[derive(Default)]
+struct Releases {
+    pending: Mutex<usize>,
+    done: tokio::sync::Notify,
+}
+
+/// The `exited` promise of `onWorkerStarted`.
+struct WorkerExit {
+    exited: pi_codemode::WorkerExited,
+    releases: Arc<Releases>,
+}
+
 fn sandbox_error(e: pi_codemode::CodemodeSandboxError) -> HostError {
     HostError::new(ErrorClass::Error, e.to_string())
 }
@@ -250,16 +263,24 @@ pub(super) fn sandbox_new(_call: &Call, args: Args) -> HostResult<HostValue> {
             if kind == "inline" && native.interrupt_budget.is_none() {
                 native.interrupt_budget = Some(INLINE_INTERRUPT_BUDGET);
             }
+            // Upstream releases admission on the worker's `exit` before the `exited` promise of
+            // `onWorkerStarted` settles; `releases` keeps that order across the JS callbacks.
+            let releases = Arc::new(Releases::default());
             if let Some(acquire) = field(options, "acquireWorker").as_handle().cloned() {
+                let releases = releases.clone();
                 native.acquire_worker = Some(Arc::new(move || {
                     // Throwing denies admission; the returned function releases it.
                     let release = call_sync(&acquire, None, vec![]).map_err(|e| message(&e))?;
                     let release = release.as_handle().cloned();
+                    let releases = releases.clone();
                     Ok(Box::new(move || {
                         if let Some(release) = release {
+                            *releases.pending.lock() += 1;
                             let rt = release.runtime().clone();
                             rt.tokio().spawn(async move {
                                 let _ = call_async(&release, None, vec![]).await;
+                                *releases.pending.lock() -= 1;
+                                releases.done.notify_waiters();
                             });
                         }
                     }) as pi_codemode::WorkerRelease)
@@ -267,7 +288,7 @@ pub(super) fn sandbox_new(_call: &Call, args: Args) -> HostResult<HostValue> {
             }
             if let Some(started) = field(options, "onWorkerStarted").as_handle().cloned() {
                 native.on_worker_started = Some(Arc::new(move |exited: pi_codemode::WorkerExited| {
-                    let exited = HostValue::native(Mutex::new(Some(exited)));
+                    let exited = HostValue::native(WorkerExit { exited, releases: releases.clone() });
                     call_sync(&started, None, vec![exited]).map(|_| ()).map_err(|e| message(&e))
                 }));
             }
@@ -339,6 +360,8 @@ pub(super) fn register(m: &mut Methods) {
                     signal,
                     timeout_ms: field(options, "timeoutMs").as_f64(),
                     store,
+                    // The worker's timezone is the process's (`process.env.TZ`), as in Node.
+                    timezone: field(options, "timezone").as_string().map(|tz| tz.to_string_lossy()),
                 },
             )
             .await;
@@ -348,10 +371,17 @@ pub(super) fn register(m: &mut Methods) {
         to_host(&result.map_err(sandbox_error)?)
     });
     m.asynchronous("codemode.sdk.workerExited", |_call, args| async move {
-        let exited = args.native::<Mutex<Option<pi_codemode::WorkerExited>>>(0)?;
-        let exited = exited.lock().clone();
-        if let Some(exited) = exited {
-            exited.await;
+        let exit = args.native::<WorkerExit>(0)?;
+        exit.exited.clone().await;
+        // Then every admission release the exit started.
+        loop {
+            let done = exit.releases.done.notified();
+            let mut done = std::pin::pin!(done);
+            done.as_mut().enable();
+            if *exit.releases.pending.lock() == 0 {
+                break;
+            }
+            done.await;
         }
         Ok(HostValue::Undefined)
     });
@@ -394,6 +424,8 @@ pub(super) fn register(m: &mut Methods) {
                 loop_iteration_limit: count(field(options, "loopIterationLimit")),
                 max_memory_limit_bytes: count(field(options, "maxMemoryLimitBytes")),
                 recursion_limit: count(field(options, "recursionLimit")).map(|n| n as usize),
+                // The serving runtime's timezone (`process.env.TZ`).
+                timezone: field(options, "timezone").as_string().map(|tz| tz.to_string_lossy()),
             },
         )
         .await;

@@ -7,6 +7,7 @@
 mod browser;
 mod harness_turn;
 mod session;
+mod timers;
 
 use pi_durable::{
     storage::{
