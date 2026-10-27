@@ -6,15 +6,15 @@ use std::sync::Arc;
 use crate::host::Dispatch;
 
 pub mod chord;
-pub mod harness;
-pub mod transport;
 pub mod codemode;
 pub mod env;
-pub mod tools;
+pub mod harness;
 pub mod images;
-pub mod testing;
 pub mod session;
 pub mod storage;
+pub mod testing;
+pub mod tools;
+pub mod transport;
 pub mod vitest;
 
 /// The method groups installed by default.

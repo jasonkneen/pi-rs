@@ -225,6 +225,9 @@ pub(crate) struct Hub {
     submissions: submission_bridge::SubmissionBridge,
     inspections: AtomicU64,
     ranges: Mutex<HashMap<u64, Arc<pi_durable::harness::context::ContextRange>>>,
+    context_refs: Mutex<context_bridge::ContextRefs>,
+    /// Frames emitted so far: a turn drains cooperative work until no new frame appears.
+    emitted: AtomicU64,
 }
 impl Hub {
     fn emit(&self, value: JsonValue) {
@@ -232,6 +235,7 @@ impl Hub {
         let mut output = self.output.lock();
         (*output)(&line);
         drop(output);
+        self.emitted.fetch_add(1, Ordering::AcqRel);
         self.changed.notify_waiters();
     }
     fn call(&self, method: &str, args: JsonValue) -> StorageFuture<Option<JsonValue>> {
@@ -1100,8 +1104,19 @@ impl Hub {
                     field(&request, "at")?,
                     &context,
                 );
-                // `aliased`: keep message identity across `messages` and `contributions`.
-                if request["aliased"].as_bool() == Some(true) {
+                // `aliased`: keep message identity across `messages` and `contributions`; `refs`:
+                // send values the host already holds as references.
+                if request["refs"].as_bool() == Some(true) {
+                    let hub = self.clone();
+                    let namespace = request["harness"].as_u64().unwrap_or_default();
+                    Box::pin(async move {
+                        Ok(Some(context_bridge::encode_view_refs(
+                            &read.await?,
+                            namespace,
+                            &hub.context_refs,
+                        )))
+                    })
+                } else if request["aliased"].as_bool() == Some(true) {
                     Box::pin(async move { Ok(Some(context_bridge::encode_view(&read.await?))) })
                 } else {
                     mapped(read)
@@ -1117,7 +1132,17 @@ impl Hub {
                     .cloned()
                     .ok_or_else(|| Error::message("Unknown conversation handle"))?;
                 let read = conversation.context(field(&request, "at")?, &context);
-                if request["aliased"].as_bool() == Some(true) {
+                if request["refs"].as_bool() == Some(true) {
+                    let hub = self.clone();
+                    let namespace = request["harness"].as_u64().unwrap_or_default();
+                    Box::pin(async move {
+                        Ok(Some(context_bridge::encode_view_refs(
+                            &read.await?,
+                            namespace,
+                            &hub.context_refs,
+                        )))
+                    })
+                } else if request["aliased"].as_bool() == Some(true) {
                     Box::pin(async move { Ok(Some(context_bridge::encode_view(&read.await?))) })
                 } else {
                     mapped(read)
@@ -1128,6 +1153,13 @@ impl Hub {
                 Box::pin(async move { Ok(Some(encode(&active))) })
             }
             "host.turn" => Box::pin(async { Ok(None) }),
+            // A host forgets the context values it kept for a Harness (see `ContextRefs`).
+            "contextRefs.forget" => {
+                self.context_refs
+                    .lock()
+                    .forget(field(&request, "namespace")?);
+                Box::pin(async { Ok(None) })
+            }
             "change.turn" => {
                 let request: u64 = field(&request, "request")?;
                 Box::pin(async move {
@@ -1173,13 +1205,22 @@ impl Hub {
                     // Cleanup may have queued wake delivery behind this turn.
                     // Drain that cooperative queue without joining storage or a
                     // crashed invocation whose backend can intentionally hang.
-                    let (send, receive) = tokio::sync::oneshot::channel();
-                    owner.spawn(async move {
-                        let _ = send.send(());
-                    });
-                    receive
-                        .await
-                        .map_err(|error| Error::message(error.to_string()))?;
+                    // Settling the invocation (outcome commit, waiter wakes) may take several
+                    // cooperative hops; keep draining while they still produce frames, so a waiter
+                    // the host is about to observe is answered before the host's next timer.
+                    for _ in 0..32 {
+                        let before = self.emitted.load(Ordering::Acquire);
+                        let (send, receive) = tokio::sync::oneshot::channel();
+                        owner.spawn(async move {
+                            let _ = send.send(());
+                        });
+                        receive
+                            .await
+                            .map_err(|error| Error::message(error.to_string()))?;
+                        if self.emitted.load(Ordering::Acquire) == before {
+                            break;
+                        }
+                    }
                     Ok(None)
                 })
             }
@@ -1711,6 +1752,7 @@ pub(crate) fn new_hub(output: Output) -> Arc<Hub> {
         phase_serials: Mutex::new(HashMap::new()),
         abort_receipts: Mutex::new(HashMap::new()),
         changed: tokio::sync::Notify::new(),
+        emitted: AtomicU64::new(0),
         input_closed: AtomicBool::new(false),
         adoptions: Mutex::new(HashMap::new()),
         schedulers: Mutex::new(HashMap::new()),
@@ -1744,6 +1786,7 @@ pub(crate) fn new_hub(output: Output) -> Arc<Hub> {
         harness_opens: AtomicU64::new(0),
         hook_calls: AtomicU64::new(0),
         ranges: Mutex::new(HashMap::new()),
+        context_refs: Mutex::new(context_bridge::ContextRefs::default()),
         prompt: prompt_bridge::PromptBridge::default(),
         registry: registry_bridge::RegistryBridge::default(),
         graph: graph_bridge::GraphBridge::default(),

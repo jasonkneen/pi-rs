@@ -23,9 +23,9 @@ license.workspace = true
 # Absent from production builds.
 stock-test-probes = []
 # Browser IndexedDB binding for `storage::indexeddb` (wasm32 only; no-op elsewhere).
-indexeddb = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+indexeddb = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
 # Cloudflare Workers binding for `worker::js` and `storage::sqlite::cloudflare_js` (wasm32 only; no-op elsewhere).
-cloudflare = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys"]
+cloudflare = ["dep:wasm-bindgen", "dep:js-sys"]
 
 [dependencies]
 pi-chord.workspace = true
@@ -47,6 +47,8 @@ uuid.workspace = true
 sha2.workspace = true
 unicode-normalization.workspace = true
 base64.workspace = true
+# std::time clocks on native; the JavaScript clock on wasm32, where std::time panics.
+web-time = "1.1"
 
 # Native-only: the full tokio runtime, process/filesystem/watch environments
 # and image processing. On wasm32 these
@@ -65,7 +67,8 @@ dirs.workspace = true
 tokio = { version = "1", default-features = false, features = ["sync", "macros", "rt", "time"] }
 uuid = { workspace = true, features = ["js"] }
 wasm-bindgen = { version = "0.2.129", optional = true }
-wasm-bindgen-futures = { version = "0.4.79", optional = true }
+# The executor and timers run on the JavaScript microtask queue on every wasm32 build.
+wasm-bindgen-futures = "0.4.79"
 js-sys = { version = "0.3.106", optional = true }
 web-sys = { version = "0.3.106", optional = true, features = [
     "DomException",

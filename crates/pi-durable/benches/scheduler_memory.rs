@@ -23,7 +23,8 @@ use support::*;
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-static WAITING: LazyLock<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>> = LazyLock::new(Mutex::default);
+static WAITING: LazyLock<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>> =
+    LazyLock::new(Mutex::default);
 
 #[derive(Clone, Serialize, Deserialize)]
 struct HoldInput {
@@ -44,14 +45,22 @@ static HOLD: LazyLock<HoldTask> = LazyLock::new(|| {
         phases: indexmap::IndexMap::from_iter([(
             "hold".into(),
             Arc::new(
-                |task: RunningTask<HoldInput, HoldState, ()>, runtime: TaskRuntime<HoldInput, HoldState, (), ()>, context| {
+                |task: RunningTask<HoldInput, HoldState, ()>,
+                 runtime: TaskRuntime<HoldInput, HoldState, (), ()>,
+                 context| {
                     Box::pin(async move {
                         let (send, receive) = tokio::sync::oneshot::channel();
-                        WAITING.lock().insert(task.record().info.input.name.clone(), send);
+                        WAITING
+                            .lock()
+                            .insert(task.record().info.input.name.clone(), send);
                         let _ = receive.await;
                         runtime
                             .commit(
-                                |_, _| async { Ok(Some(NextTaskState::Terminal { outcome: TaskOutcome::Completed { result: () } })) },
+                                |_, _| async {
+                                    Ok(Some(NextTaskState::Terminal {
+                                        outcome: TaskOutcome::Completed { result: () },
+                                    }))
+                                },
                                 &context,
                             )
                             .await
@@ -63,7 +72,14 @@ static HOLD: LazyLock<HoldTask> = LazyLock::new(|| {
             Box::pin(async move {
                 runtime
                     .commit(
-                        |_, _| async { Ok(Some(NextTaskState::Terminal { outcome: TaskOutcome::Aborted { reason: None, result: None } })) },
+                        |_, _| async {
+                            Ok(Some(NextTaskState::Terminal {
+                                outcome: TaskOutcome::Aborted {
+                                    reason: None,
+                                    result: None,
+                                },
+                            }))
+                        },
                         &context,
                     )
                     .await
@@ -90,19 +106,35 @@ fn hold(name: impl Into<String>) -> HoldInput {
 
 async fn run(cycles: usize) -> Result<(u128, isize, u64)> {
     let directory = tempfile::tempdir().map_err(bench_err)?;
-    let storage = open_native_sqlite_storage(directory.path().join("session.sqlite"), NativeSqliteStorageOptions::default()).await?;
+    let storage = open_native_sqlite_storage(
+        directory.path().join("session.sqlite"),
+        NativeSqliteStorageOptions::default(),
+    )
+    .await?;
     let (storage, tally) = Counted::wrap(Arc::new(storage));
     let registry = registry();
     let mut extension = Ext::new("bench");
     extension.tasks.push(HOLD.erased());
     install(&registry, extension);
     let context = ctx();
-    let harness = Harness::open(storage, HarnessOptions::new(registry, Models::default()), &context).await?;
+    let harness = Harness::open(
+        storage,
+        HarnessOptions::new(registry, Models::default()),
+        &context,
+    )
+    .await?;
     let root = harness.root(Default::default(), &context).await?;
     harness.resume()?;
     let parent = root
         .commit(
-            |tx| async move { tx.create_task(&HOLD, hold("parent"), TaskOptions::new(TaskOwnership::Conversation)).await },
+            |tx| async move {
+                tx.create_task(
+                    &HOLD,
+                    hold("parent"),
+                    TaskOptions::new(TaskOwnership::Conversation),
+                )
+                .await
+            },
             &context,
         )
         .await?;
@@ -115,12 +147,20 @@ async fn run(cycles: usize) -> Result<(u128, isize, u64)> {
             .commit(
                 move |tx| async move {
                     let tool = tx
-                        .create_task(&HOLD, hold(format!("tool{n}")), TaskOptions::new(TaskOwnership::Task(parent_id)))
+                        .create_task(
+                            &HOLD,
+                            hold(format!("tool{n}")),
+                            TaskOptions::new(TaskOwnership::Task(parent_id)),
+                        )
                         .await?;
-                    let child = tx.create_conversation(ConversationOwnership::Task(tool.untyped())).await?;
+                    let child = tx
+                        .create_conversation(ConversationOwnership::Task(tool.untyped()))
+                        .await?;
                     let mut options = TaskOptions::new(TaskOwnership::Conversation);
                     options.conversation_id = Some(child.id);
-                    let inner = tx.create_task(&HOLD, hold(format!("inner{n}")), options).await?;
+                    let inner = tx
+                        .create_task(&HOLD, hold(format!("inner{n}")), options)
+                        .await?;
                     Ok((tool, inner, child.id))
                 },
                 &context,
@@ -142,7 +182,14 @@ async fn run(cycles: usize) -> Result<(u128, isize, u64)> {
         .ok_or_else(|| bench_err("the old conversation is gone"))?;
     let late = old
         .commit(
-            |tx| async move { tx.create_task(&HOLD, hold("late"), TaskOptions::new(TaskOwnership::Conversation)).await },
+            |tx| async move {
+                tx.create_task(
+                    &HOLD,
+                    hold("late"),
+                    TaskOptions::new(TaskOwnership::Conversation),
+                )
+                .await
+            },
             &context,
         )
         .await?;
@@ -164,7 +211,11 @@ async fn main() -> Result<()> {
             "{:<6} | {:<6} | {:<23} | {reads}",
             n,
             ms,
-            format!("{:.1} MiB, {} B/cycle", heap as f64 / 1024.0 / 1024.0, heap / n as isize)
+            format!(
+                "{:.1} MiB, {} B/cycle",
+                heap as f64 / 1024.0 / 1024.0,
+                heap / n as isize
+            )
         );
     }
     Ok(())

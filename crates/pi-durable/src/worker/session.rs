@@ -16,11 +16,11 @@ pub struct DurableObjectHost {
     pub now: Arc<dyn Fn() -> f64 + Send + Sync>,
 }
 
-#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
+#[cfg(target_arch = "wasm32")]
 fn spawn(future: impl Future<Output = ()> + 'static) {
     wasm_bindgen_futures::spawn_local(future);
 }
-#[cfg(not(all(target_arch = "wasm32", feature = "cloudflare")))]
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn(future: impl Future<Output = ()> + Send + 'static) {
     tokio::spawn(future);
 }

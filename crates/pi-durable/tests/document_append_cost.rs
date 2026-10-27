@@ -14,7 +14,9 @@ struct Counted {
     count: i64,
 }
 impl<'de> Deserialize<'de> for Counted {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Plain {
             count: i64,
@@ -26,8 +28,19 @@ impl<'de> Deserialize<'de> for Counted {
 impl DocumentState for Counted {}
 
 async fn decodes_per_commit(never: bool) -> usize {
-    let definition = DocDefinition::new("counted", 1, SessionScope, || Ok(Counted::default()), |_, _, _| false);
-    let token = define_doc(if never { definition.never_checkpoint() } else { definition }).unwrap();
+    let definition = DocDefinition::new(
+        "counted",
+        1,
+        SessionScope,
+        || Ok(Counted::default()),
+        |_, _, _| false,
+    );
+    let token = define_doc(if never {
+        definition.never_checkpoint()
+    } else {
+        definition
+    })
+    .unwrap();
     let session = Session::new(Arc::new(MemoryStorage::new()), Default::default());
     let context = Context::default();
     let commit = |token: SessionDocToken<Counted>| {
@@ -61,7 +74,11 @@ async fn decodes_per_commit(never: bool) -> usize {
 async fn a_document_that_never_checkpoints_is_not_decoded_after_each_change() {
     let with_predicate = decodes_per_commit(false).await;
     let without = decodes_per_commit(true).await;
-    assert_eq!(with_predicate, without + 1, "the checkpoint predicate costs one full decode per commit");
+    assert_eq!(
+        with_predicate,
+        without + 1,
+        "the checkpoint predicate costs one full decode per commit"
+    );
 }
 
 #[tokio::test]
@@ -91,9 +108,23 @@ async fn untyped_documents_round_trip_raw_utf16_without_a_text_pass() {
         )
         .await
         .unwrap();
-    let token = define_doc(DocDefinition::new("raw", 1, SessionScope, || Ok(JsonObject::default()), |_, _, _| false)).unwrap();
-    let stored = session.snapshot(&token, (), &context).await.unwrap().unwrap();
-    assert_eq!(stored.get(&expected), Some(&JsonValue::String(expected.clone())));
+    let token = define_doc(DocDefinition::new(
+        "raw",
+        1,
+        SessionScope,
+        || Ok(JsonObject::default()),
+        |_, _, _| false,
+    ))
+    .unwrap();
+    let stored = session
+        .snapshot(&token, (), &context)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stored.get(&expected),
+        Some(&JsonValue::String(expected.clone()))
+    );
     session.close(&context).await.unwrap();
 }
 
@@ -114,4 +145,45 @@ fn integral_numbers_print_like_ecmascript() {
     ] {
         assert_eq!(pi_json::number_to_string(value), text, "{value}");
     }
+}
+
+#[test]
+fn the_live_document_decides_checkpoints_from_its_stored_json() {
+    use pi_durable::harness::live::LIVE_DOC;
+    let definition = LIVE_DOC.definition().clone();
+    let decide = |text: &str| {
+        let value = JsonObject::try_from_value(pi_chord::json::parse(text).unwrap()).unwrap();
+        definition
+            .checkpoint_when(
+                &value,
+                &[],
+                CheckpointInfo {
+                    deltas_since_base: 0,
+                },
+            )
+            .unwrap()
+    };
+    let slot =
+        |status: &str| format!(r#"{{"callId":"c","name":"n","status":"{status}","taskId":1}}"#);
+    assert!(decide("{}"), "idle");
+    assert!(
+        decide(&format!(r#"{{"tools":[{}]}}"#, slot("done"))),
+        "finished tools"
+    );
+    assert!(
+        !decide(&format!(r#"{{"tools":[{}]}}"#, slot("running"))),
+        "a running tool"
+    );
+    assert!(
+        !decide(&format!(
+            r#"{{"nestedTools":[{},{}]}}"#,
+            slot("done"),
+            slot("running")
+        )),
+        "a running nested tool"
+    );
+    assert!(
+        !decide(r#"{"generation":{"attempt":1}}"#),
+        "a generation in flight"
+    );
 }

@@ -53,9 +53,15 @@ struct Run {
 async fn open(backend: Backend, directory: &Path) -> Result<Arc<dyn Storage>> {
     Ok(match backend {
         Backend::Sqlite => Arc::new(
-            open_native_sqlite_storage(directory.join("session.sqlite"), NativeSqliteStorageOptions::default()).await?,
+            open_native_sqlite_storage(
+                directory.join("session.sqlite"),
+                NativeSqliteStorageOptions::default(),
+            )
+            .await?,
         ),
-        Backend::Jsonl => Arc::new(JsonlStorage::open_native(directory, &ctx(), Default::default()).await?),
+        Backend::Jsonl => {
+            Arc::new(JsonlStorage::open_native(directory, &ctx(), Default::default()).await?)
+        }
     })
 }
 
@@ -72,11 +78,17 @@ fn fan_out(name: &str, target: &'static str, progress: bool) -> NativeTool {
                         target,
                         object(&json!({"n": n, "count": FAN_OUT}).to_string()),
                         &context,
-                        NestedCallOptions { progress: if progress { None } else { Some(false) }, ..Default::default() },
+                        NestedCallOptions {
+                            progress: if progress { None } else { Some(false) },
+                            ..Default::default()
+                        },
                     )
                 }))
                 .await;
-                let failed = results.iter().filter(|result| !matches!(result, Ok(result) if !result.is_error)).count();
+                let failed = results
+                    .iter()
+                    .filter(|result| !matches!(result, Ok(result) if !result.is_error))
+                    .count();
                 let mut result = text_result(&format!("{failed} failed"));
                 result.is_error = Some(failed > 0);
                 Ok(result)
@@ -92,38 +104,62 @@ async fn run_scenario(scenario: Scenario) -> Result<(Vec<Run>, usize)> {
     let chunk = format!("{}\n", "x".repeat(scenario.bytes / CHUNKS - 1));
     let gap = scenario.gap_ms;
     // Streams its output and returns none, so its result is the retained output, as bash's is.
-    let blob = tool("blob", "Stream a blob", r#"{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}"#, move |_, api, _| {
-        let chunk = chunk.clone();
-        Box::pin(async move {
-            for _ in 0..CHUNKS {
-                api.output(chunk.as_str(), None)?;
-                tokio::time::sleep(std::time::Duration::from_millis(gap)).await;
-            }
-            Ok(ToolExecutionResult::default())
-        })
-    });
+    let blob = tool(
+        "blob",
+        "Stream a blob",
+        r#"{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}"#,
+        move |_, api, _| {
+            let chunk = chunk.clone();
+            Box::pin(async move {
+                for _ in 0..CHUNKS {
+                    api.output(chunk.as_str(), None)?;
+                    tokio::time::sleep(std::time::Duration::from_millis(gap)).await;
+                }
+                Ok(ToolExecutionResult::default())
+            })
+        },
+    );
     let mut extension = Ext::new("bench");
     extension.tools.push(Arc::new(blob));
-    extension.tools.push(Arc::new(fan_out("fan", "blob", scenario.progress)));
-    extension.tools.push(Arc::new(fan_out("fan2", "fan", scenario.progress)));
+    extension
+        .tools
+        .push(Arc::new(fan_out("fan", "blob", scenario.progress)));
+    extension
+        .tools
+        .push(Arc::new(fan_out("fan2", "fan", scenario.progress)));
     install(&registry, extension);
 
     let (storage, tally) = Counted::wrap(open(scenario.backend, directory.path()).await?);
     let context = ctx();
     let harness = Harness::open(storage, HarnessOptions::new(registry, models), &context).await?;
     let root = harness.root(root_options(), &context).await?;
-    let top = if scenario.depth == 1 { scenario.calls } else { scenario.calls / FAN_OUT };
+    let top = if scenario.depth == 1 {
+        scenario.calls
+    } else {
+        scenario.calls / FAN_OUT
+    };
     let base = live_bytes() as isize;
     let mut runs = Vec::new();
     for run in 0..scenario.runs {
         faux.set_responses(vec![
-            call(if scenario.depth == 1 { "fan" } else { "fan2" }, json!({"count": top}), &format!("r{run}")),
+            call(
+                if scenario.depth == 1 { "fan" } else { "fan2" },
+                json!({"count": top}),
+                &format!("r{run}"),
+            ),
             answer("done"),
         ]);
         let (commits_before, written_before) = tally.snapshot();
         reset_peak();
         let started = Instant::now();
-        let settled = root.submit(SubmissionDraft::input(format!("run {run}").as_str()), &context).await?.wait(&context).await?;
+        let settled = root
+            .submit(
+                SubmissionDraft::input(format!("run {run}").as_str()),
+                &context,
+            )
+            .await?
+            .wait(&context)
+            .await?;
         if settled.as_record().state.status() != SubmissionStatus::Done {
             return Err(bench_err(format!("run {run}: not done")));
         }
@@ -163,7 +199,11 @@ async fn report(title: &str, scenarios: Vec<Scenario>) -> Result<()> {
         let first = &runs[0];
         println!(
             "{:<6} | {:<5} | {:<5} | {:<6} | {:<5} | {:<6} | {}, {} ms, {} ({} / {} / {}) | {} | {} | {}; {}",
-            if scenario.backend == Backend::Sqlite { "sqlite" } else { "jsonl" },
+            if scenario.backend == Backend::Sqlite {
+                "sqlite"
+            } else {
+                "jsonl"
+            },
             scenario.calls,
             scenario.depth,
             format!("{} KiB", scenario.bytes / 1024),
@@ -175,10 +215,16 @@ async fn report(title: &str, scenarios: Vec<Scenario>) -> Result<()> {
             mib(first.tasks),
             mib(first.changes),
             mib(first.creates),
-            runs.iter().map(|run| mib(run.stored)).collect::<Vec<_>>().join(" / "),
+            runs.iter()
+                .map(|run| mib(run.stored))
+                .collect::<Vec<_>>()
+                .join(" / "),
             mib(closed),
             signed_mib(first.peak),
-            runs.iter().map(|run| signed_mib(run.held)).collect::<Vec<_>>().join(" / "),
+            runs.iter()
+                .map(|run| signed_mib(run.held))
+                .collect::<Vec<_>>()
+                .join(" / "),
         );
     }
     Ok(())
@@ -186,33 +232,69 @@ async fn report(title: &str, scenarios: Vec<Scenario>) -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let section = std::env::args().skip(1).find(|arg| arg == "streaming" || arg == "nesting");
+    let section = std::env::args()
+        .skip(1)
+        .find(|arg| arg == "streaming" || arg == "nesting");
     let fast_mode = quick();
     let runs = if fast_mode { 2 } else { 3 };
-    if section.as_deref().is_none_or(|section| section == "streaming") {
+    if section
+        .as_deref()
+        .is_none_or(|section| section == "streaming")
+    {
         let mut scenarios = Vec::new();
         for backend in [Backend::Sqlite, Backend::Jsonl] {
-            for bytes in if fast_mode { vec![1024] } else { vec![1024, 16 * 1024] } {
+            for bytes in if fast_mode {
+                vec![1024]
+            } else {
+                vec![1024, 16 * 1024]
+            } {
                 for gap_ms in [2, 50] {
                     for progress in [true, false] {
                         let calls = if fast_mode { 20 } else { 200 };
-                        scenarios.push(Scenario { backend, calls, depth: 1, bytes, gap_ms, progress, runs });
+                        scenarios.push(Scenario {
+                            backend,
+                            calls,
+                            depth: 1,
+                            bytes,
+                            gap_ms,
+                            progress,
+                            runs,
+                        });
                     }
                 }
             }
         }
         report("Streaming: calls with and without progress", scenarios).await?;
     }
-    if section.as_deref().is_none_or(|section| section == "nesting") {
+    if section
+        .as_deref()
+        .is_none_or(|section| section == "nesting")
+    {
         let mut scenarios = Vec::new();
         for backend in [Backend::Sqlite, Backend::Jsonl] {
-            for calls in if fast_mode { vec![20, 100] } else { vec![200, 2000] } {
+            for calls in if fast_mode {
+                vec![20, 100]
+            } else {
+                vec![200, 2000]
+            } {
                 for depth in [1, 2] {
-                    scenarios.push(Scenario { backend, calls, depth, bytes: 1024, gap_ms: 2, progress: false, runs });
+                    scenarios.push(Scenario {
+                        backend,
+                        calls,
+                        depth,
+                        bytes: 1024,
+                        gap_ms: 2,
+                        progress: false,
+                        runs,
+                    });
                 }
             }
         }
-        report("Nesting: fast calls without progress, at depth 1 and 2", scenarios).await?;
+        report(
+            "Nesting: fast calls without progress, at depth 1 and 2",
+            scenarios,
+        )
+        .await?;
     }
     Ok(())
 }

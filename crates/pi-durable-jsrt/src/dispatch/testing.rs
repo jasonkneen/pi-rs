@@ -14,9 +14,9 @@ use pi_jsrt::JsHandle;
 
 use crate::dispatch::env::js_env;
 use crate::errors::{ErrorClass, HostError, HostResult};
-use pi_json::strict;
 use crate::host::{Args, Dispatch, Methods, call_async};
 use crate::value::{HostValue, NativeRef};
+use pi_json::strict;
 
 /// The testing method group.
 pub struct TestingDispatch;
@@ -26,21 +26,50 @@ pub struct TestingDispatch;
 /// differs per backend, so each has its own recording.
 fn storage_fixture(backend: &str) -> HostResult<&'static strict::Value> {
     use std::sync::LazyLock;
-    static FIXTURES: LazyLock<Vec<(&'static str, Result<strict::Value, String>)>> = LazyLock::new(|| {
-        [
-            ("memory", include_str!("../../../pi-durable/tests/fixtures/storage.json")),
-            ("jsonl", include_str!("../../../pi-durable/tests/fixtures/storage-jsonl.json")),
-            ("sqlite", include_str!("../../../pi-durable/tests/fixtures/storage-sqlite.json")),
-            ("indexeddb", include_str!("../../../pi-durable/tests/fixtures/storage-indexeddb.json")),
-        ]
-        .into_iter()
-        .map(|(name, text)| (name, strict::parse(text)))
-        .collect()
-    });
+    static FIXTURES: LazyLock<Vec<(&'static str, Result<strict::Value, String>)>> =
+        LazyLock::new(|| {
+            [
+                (
+                    "memory",
+                    include_str!("../../../pi-durable/tests/fixtures/storage.json"),
+                ),
+                (
+                    "jsonl",
+                    include_str!("../../../pi-durable/tests/fixtures/storage-jsonl.json"),
+                ),
+                (
+                    "sqlite",
+                    include_str!("../../../pi-durable/tests/fixtures/storage-sqlite.json"),
+                ),
+                (
+                    "indexeddb",
+                    include_str!("../../../pi-durable/tests/fixtures/storage-indexeddb.json"),
+                ),
+                (
+                    "jsonl-reopen",
+                    include_str!("../../../pi-durable/tests/fixtures/storage-jsonl-reopen.json"),
+                ),
+                (
+                    "sqlite-reopen",
+                    include_str!("../../../pi-durable/tests/fixtures/storage-sqlite-reopen.json"),
+                ),
+                (
+                    "indexeddb-reopen",
+                    include_str!(
+                        "../../../pi-durable/tests/fixtures/storage-indexeddb-reopen.json"
+                    ),
+                ),
+            ]
+            .into_iter()
+            .map(|(name, text)| (name, strict::parse(text)))
+            .collect()
+        });
     match FIXTURES.iter().find(|(name, _)| *name == backend) {
         Some((_, Ok(fixture))) => Ok(fixture),
         Some((_, Err(e))) => Err(HostError::new(ErrorClass::Error, e.clone())),
-        None => Err(HostError::type_error(format!("unknown storage backend {backend}"))),
+        None => Err(HostError::type_error(format!(
+            "unknown storage backend {backend}"
+        ))),
     }
 }
 
@@ -112,6 +141,61 @@ fn case_list(options: &HostValue) -> Vec<(&'static str, Option<Duration>)> {
 
 impl Dispatch for TestingDispatch {
     fn register(&self, m: &mut Methods) {
+        // The storage benchmark scales and their primary record counts.
+        m.sync("testing.benchmarkScales", |_, _| {
+            use pi_durable::testing::{
+                STORAGE_MEMORY_SCALES, StorageBenchmarkScale, TIMING_SCALE,
+                storage_benchmark_primary_record_count,
+            };
+            let scale = |s: &StorageBenchmarkScale| {
+                HostValue::object([
+                    ("name", HostValue::from(s.name)),
+                    ("entryCount", HostValue::from(s.entry_count)),
+                    ("taskCount", HostValue::from(s.task_count)),
+                    ("documentCount", HostValue::from(s.document_count)),
+                    (
+                        "primaryRecordCount",
+                        HostValue::from(storage_benchmark_primary_record_count(s)),
+                    ),
+                ])
+            };
+            Ok(HostValue::object([
+                (
+                    "memory",
+                    HostValue::Array(STORAGE_MEMORY_SCALES.iter().map(scale).collect()),
+                ),
+                ("timing", scale(&TIMING_SCALE)),
+            ]))
+        });
+        // The benchmark lists' names and expected write counts, which the JS drivers must match.
+        m.sync("testing.benchmarkDefinitions", |_, _| {
+            use pi_durable::testing::{storage_read_benchmarks, storage_write_benchmarks};
+            Ok(HostValue::object([
+                (
+                    "reads",
+                    HostValue::Array(
+                        storage_read_benchmarks()
+                            .iter()
+                            .map(|b| HostValue::string(&b.name))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "writes",
+                    HostValue::Array(
+                        storage_write_benchmarks()
+                            .iter()
+                            .map(|b| {
+                                HostValue::object([
+                                    ("name", HostValue::from(b.name)),
+                                    ("expected", HostValue::from(b.expected as f64)),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+            ]))
+        });
         // (backend) -> case names, in the reference's order
         m.sync("testing.storageCases", |_, args: Args| {
             Ok(HostValue::Array(
@@ -124,9 +208,9 @@ impl Dispatch for TestingDispatch {
         // (backend, index) -> the case's recorded requests
         m.sync("testing.storageTrace", |_, args: Args| {
             let cases = storage_cases(&args.text(0)?)?;
-            let case = cases
-                .get(args.f64(1)? as usize)
-                .ok_or_else(|| HostError::new(ErrorClass::RangeError, "unknown conformance case"))?;
+            let case = cases.get(args.f64(1)? as usize).ok_or_else(|| {
+                HostError::new(ErrorClass::RangeError, "unknown conformance case")
+            })?;
             Ok(HostValue::from_strict(&case["requests"]))
         });
         // (options) -> [{ name, timeoutMs? }]

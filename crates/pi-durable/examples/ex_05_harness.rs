@@ -33,7 +33,11 @@ async fn main() -> Result<()> {
         RewindableConversationScope {
             fork: ForkPolicy::AsOf,
         },
-        || Ok(Notes { text: String::new() }),
+        || {
+            Ok(Notes {
+                text: String::new(),
+            })
+        },
         |_, _, _| false,
     ))?;
 
@@ -57,16 +61,30 @@ async fn main() -> Result<()> {
         )
         .await?;
     let stored_notes = harness.snapshot(&notes, root.id, &context).await?.unwrap();
-    let stored_agent = harness.snapshot(&AGENT_DOC, root.id, &context).await?.unwrap();
+    let stored_agent = harness
+        .snapshot(&AGENT_DOC, root.id, &context)
+        .await?
+        .unwrap();
     println!("root: {:?} {stored_notes:?}", root.id);
     println!("stored agent: {}", stored_agent.0.value());
     assert_eq!(stored_notes.text, "root notes");
-    assert_eq!(text(stored_agent.0.get(&JsonString::from("thinkingLevel")).unwrap()), "low");
+    assert_eq!(
+        text(
+            stored_agent
+                .0
+                .get(&JsonString::from("thinkingLevel"))
+                .unwrap()
+        ),
+        "low"
+    );
 
     let agent = root.agent(&context).await?;
     let extensions = extension_names(&agent)?;
     let tools = tool_names(&agent)?;
-    println!("resolved: {} {extensions:?} {tools:?}", agent.thinking_level());
+    println!(
+        "resolved: {} {extensions:?} {tools:?}",
+        agent.thinking_level()
+    );
     assert_eq!(agent.thinking_level().to_string(), "low");
     assert_eq!(extensions, ["files"]);
     assert_eq!(tools, ["read"]);

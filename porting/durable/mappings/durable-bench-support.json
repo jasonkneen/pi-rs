@@ -175,5 +175,84 @@
       ],
       "note": "Same UTF-8 byte-length inputs (empty, ascii, e-acute, CJK, surrogate pair, lone surrogates, mixed, 2/3-byte boundaries) and the truncateHead('a\u00e9\ud83d\ude42\\nb', {maxBytes:7}) expectation are asserted natively against pi_chord::output::utf8_byte_length and the native truncate_head."
     }
+  ],
+  "performance_notes": [
+    {
+      "topic": "typed whole-document updates (the Journal case)",
+      "status_text": "A typed document (DocumentState struct) is decoded and re-encoded in full on every update/read, so a typed append-only array costs O(n) per append: about 750 us/append at n=1000 and about 2.5 ms at n=3000 (upstream mutates the JS array in place: about 23 us, flat). Typed documents no longer round-trip through JSON text (pi-json direct serde Deserializer/Serializer, lone surrogates preserved through a private marker newtype), and the checkpoint predicate can skip the decode (DocDefinition::never_checkpoint, or raw_checkpoint on the stored JSON), but element-wise conversion remains linear.",
+      "recommended_shapes": [
+        "Append-only logs: one document-family member per item (DocFamilyDefinition, tx.doc_family): about 50 us/append, flat.",
+        "A single growing array: an untyped JsonObject document updated with DocDraft::apply_ops (Op::Splice/Append/Set): about 55 us/append, flat; read it with DocDraft::with_json instead of read().",
+        "Hot documents with large embedded values (pi.live): read with DocDraft::with_json, write explicit operations, decide checkpoints with DocDefinition::raw_checkpoint, and use live::update_fields to decode only the top-level fields an update touches."
+      ],
+      "measurements": {
+        "document_append n=1000 (us/append)": {
+          "upstream_array": 23,
+          "native_before": 1213,
+          "native_typed_now": 749,
+          "native_untyped_ops": 57,
+          "native_family": 50
+        },
+        "nested_images 10 x 1MiB sqlite inline/reference (ms)": {
+          "upstream": [
+            2287,
+            553
+          ],
+          "native_before": [
+            42341,
+            2179
+          ],
+          "native_now": [
+            1170,
+            290
+          ]
+        },
+        "scheduler_fanout ms per call at 50/100/200/400": {
+          "upstream": [
+            1.2,
+            0.53,
+            0.39,
+            0.34
+          ],
+          "native_before": [
+            5.88,
+            9.35
+          ],
+          "native_now": [
+            0.84,
+            0.94,
+            0.95,
+            0.72
+          ]
+        },
+        "final_quick_mode_run": {
+          "document_append n=200/1000 (us/append)": {
+            "typed_array": [
+              116,
+              402
+            ],
+            "untyped_ops": [
+              26,
+              28
+            ],
+            "family": [
+              28,
+              38
+            ]
+          },
+          "nested_images quick 10 x 256KiB (ms)": {
+            "sqlite_inline": 186,
+            "sqlite_reference": 66,
+            "jsonl_inline": 157,
+            "jsonl_reference": 71
+          },
+          "scheduler_fanout quick (ms per call at 50/100)": [
+            0.38,
+            0.3
+          ],
+          "stock_session_suites": "8/8 suites pass in both retention modes (4+12+27+5+14+22+20+21 cases each)"
+        }
+      }
+    }
   ]
 }

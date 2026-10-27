@@ -3,7 +3,6 @@
 // admission, model slots and output formatting); only the caller's sandbox and globals are
 // called back through the transport. With the embedded @earendil-works/pi-codemode the sandbox's
 // VM is native too.
-import { call } from "pi-durable:bridge";
 import { defineDoc } from "pi-durable:internal/src/durable/documents";
 import { nativeTransport } from "pi-durable:internal/transport";
 import { handle, objectFor } from "pi-durable:internal/handles";
@@ -11,14 +10,13 @@ import { invokeCodemodeGlobal } from "pi-durable:internal/harness-service";
 import { createModelTools, CODEMODE_INTERNAL_PREFIX } from "pi-durable:internal/src/durable/codemode/models";
 import { codemodeSection, DEFAULT_CODEMODE_INLINE_BUDGET } from "pi-durable:internal/src/durable/codemode/describe";
 
-const constants = call("codemode.constants");
 const runs = new Map();
 
-export const CODEMODE_MODULE_VERSION = constants.CODEMODE_MODULE_VERSION;
-export const CODEMODE_TOOL_NAME = constants.CODEMODE_TOOL_NAME;
+export const CODEMODE_MODULE_VERSION = 2;
+export const CODEMODE_TOOL_NAME = "codemode";
 
 /** The native checkpoint policy of a built-in document. */
-const checkpoint = (kind, info) => call("codemode.docCheckpoint", kind, info.deltasSinceBase);
+const checkpoint = (kind, info) => nativeTransport.sync("codemode.docCheckpoint", { kind, deltas: info.deltasSinceBase });
 
 export const CodemodeRunDoc = defineDoc({
   kind: "pi.codemode.run",

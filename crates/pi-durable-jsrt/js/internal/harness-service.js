@@ -6,14 +6,13 @@
 // The built-in generation, tool and compaction tasks always run natively.
 import { describeTelemetry } from "pi-durable:internal/telemetry";
 import { installSessionBinding, getDefaultDocumentRetention } from "pi-durable:internal/src/durable/session/session";
-import "pi-durable:internal/src/durable/session/transaction";
+import { transactionProbes } from "pi-durable:internal/src/durable/session/transaction";
 import { nativeMemoryHandle } from "@earendil-works/pi-durable/storage/memory";
 import { nativeStorageHandle } from "pi-durable:internal/native-storage";
 import { environmentContext } from "pi-durable:internal/env-signals";
 import { nativeTimer } from "pi-durable:internal/src/durable/timers";
-import { mergeClientIdentity, withClientIdentity } from "@earendil-works/pi-ai/utils/identity";
+import { mergeClientIdentity, validateToolArguments, withClientIdentity } from "@earendil-works/pi-ai";
 import { ConversationBusy, ReadOnlySession, ReadAfterWrite, call as hostCall } from "pi-durable:bridge";
-import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { BACKGROUND_CONTEXT, withAbortSignal, withoutAbortSignal } from "@earendil-works/chord/context";
 import { copyJson } from "@earendil-works/chord";
 import { track } from "@earendil-works/chord/delta";
@@ -157,19 +156,44 @@ function freezeJson(value) {
   return Object.freeze(value);
 }
 
-/** A context view as upstream returns it: entries, contributions and messages frozen like storage records, in arrays of its own. */
-function frozenView(encoded) {
+/**
+ * Context values the service sends once and then by reference (support/context_bridge.rs
+ * `ContextRefs`): entries per Harness by id, messages of an entry's `model` as that entry's own
+ * message objects, others by native identity. One frozen object each, shared by every view that
+ * contains it, like upstream's kept entries.
+ */
+const keptValues = new Map();
+const keptByHarness = new Map();
+
+function keptValue(encoded, harness) {
+  if (Object.hasOwn(encoded, "$ref")) return keptValues.get(encoded.$ref);
+  if (Object.hasOwn(encoded, "$m")) return keptValues.get(encoded.$m[0]).model[encoded.$m[1]];
+  const value = freezeJson(encoded.v);
+  keptValues.set(encoded.$def, value);
+  let ids = keptByHarness.get(harness);
+  if (ids === undefined) keptByHarness.set(harness, (ids = []));
+  ids.push(encoded.$def);
+  return value;
+}
+
+/** Forget the values kept for a closed Harness, here and in the service. */
+function forgetKept(harness) {
+  for (const id of keptByHarness.get(harness) ?? []) keptValues.delete(id);
+  keptByHarness.delete(harness);
+  call("contextRefs.forget", { namespace: harness }).catch(() => {});
+}
+
+/** A context view as upstream returns it: kept values frozen and shared, in arrays of its own. */
+function contextView(encoded, harness) {
   if (encoded === undefined || encoded === null) return encoded;
-  // `messages` share their objects with `contributions`, as upstream's do.
-  const view = encoded.value;
-  view.messages = view.messages.map((message, index) => {
-    const alias = encoded.messageContributions[index];
-    return alias === null ? message : view.contributions[alias[0]][alias[1]];
-  });
-  if (view.head !== undefined) freezeJson(view.head);
-  for (const entry of view.entries ?? []) freezeJson(entry);
-  for (const contribution of view.contributions ?? []) freezeJson(contribution);
-  for (const message of view.messages ?? []) freezeJson(message);
+  const { refs, dropped } = encoded;
+  const value = (item) => keptValue(item, harness);
+  const view = {};
+  if (refs.head !== undefined) view.head = value(refs.head);
+  view.entries = refs.entries.map(value);
+  view.contributions = refs.contributions.map((messages) => Object.freeze(messages.map(value)));
+  view.messages = refs.messages.map(value);
+  for (const id of dropped) keptValues.delete(id);
   return view;
 }
 
@@ -348,7 +372,7 @@ function runtime(id) {
     waitForTask: (task, context) => call("runtimeWaitForTask", { runtime: id, task }, context),
     outcomes: (tasks, context) => call("outcomes", { runtime: id, tasks }, context),
     ...documents({ runtime: id }),
-    context: (conversation, context, options) => call("runtimeContext", { runtime: id, conversation, at: options?.at, aliased: true }, context).then(frozenView),
+    context: (conversation, context, options) => call("runtimeContext", { runtime: id, harness: held.harness, conversation, at: options?.at, refs: true }, context).then((view) => contextView(view, held.harness)),
     conversation: (conversation, context) => call("runtimeConversation", { runtime: id, conversation }, context).then((descriptor) => descriptor === undefined ? undefined : boundConversation(descriptor)),
     now: () => nativeTransport.sync("runtimeNow", { runtime: id }),
     report: (failure, scope) => nativeTransport.sync("runtimeReport", { runtime: id, error: nativeTransport.encodeError(failure), scope }),
@@ -460,7 +484,11 @@ const Harness = { async open(storage, options, context) {
     get closed() {
       return observeClosed();
     },
-    close: (context2) => nativeTransport.requestAdmitted("close", { harness: id }, context2),
+    close: (context2) => {
+      const closing = nativeTransport.requestAdmitted("close", { harness: id }, context2);
+      closing.then(() => forgetKept(id), () => {});
+      return closing;
+    },
     unloadDocuments: () => call("unloadDocuments", { harness: id }),
     readOnLine: (callback) => readSessionLine(id, callback),
     get documentCacheSizes() {
@@ -474,7 +502,7 @@ const Harness = { async open(storage, options, context) {
     return { id: submission, status: (context2) => call("submission.status", { harness: id, submission }, context2), wait: (context2) => call("submission.wait", { harness: id, submission }, context2), abort: (context2) => call("submission.abort", { harness: id, submission, handle: true }, context2) };
   }
   function conversation(conversationId) {
-    return { id: conversationId, compact: (instructions, context2) => call("conversation.compact", { harness: id, conversation: conversationId, instructions }, context2), context: (context2, options2) => call("conversationContext", { harness: id, conversation: conversationId, at: options2?.at, aliased: true }, context2).then(frozenView), fork: (at, options2, context2) => call("forkConversation", { harness: id, conversation: conversationId, at, options: conversationOptions(options2) }, context2).then(conversation), reset: async (handoff, context2) => {
+    return { id: conversationId, compact: (instructions, context2) => call("conversation.compact", { harness: id, conversation: conversationId, instructions }, context2), context: (context2, options2) => call("conversationContext", { harness: id, conversation: conversationId, at: options2?.at, refs: true }, context2).then((view) => contextView(view, id)), fork: (at, options2, context2) => call("forkConversation", { harness: id, conversation: conversationId, at, options: conversationOptions(options2) }, context2).then(conversation), reset: async (handoff, context2) => {
       const entry = { kind: "pi.reset", head: "self" };
       if (handoff !== undefined) entry.model = [{ role: "user", content: handoff, timestamp: options.now?.() ?? Date.now() }];
       await call("submission.submit", { harness: id, conversation: conversationId, draft: { type: "write", entry } }, context2);
@@ -786,7 +814,6 @@ installSessionBinding((session, storage, now, retention, setTimer, readOnly) => 
   storages.set(storageId, storage);
   const expected = nativeTransport.nextId;
   sessions.set(expected, { session: new WeakRef(session), now, retention, setTimer });
-  const transactionProbes = false;
   const id = nativeTransport.sync("session.open", { storage: storageId, nativeMemory: transactionProbes ? undefined : nativeMemoryHandle(storage), readOnly, hostTimers: true, transactionProbes });
   let closed;
   return {

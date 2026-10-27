@@ -85,7 +85,10 @@ async fn main() -> Result<()> {
         .collect();
     println!("inbox: {items:?}");
     check(
-        items.len() == 2 && !items.iter().any(|item| item.starts_with(&withdrawn.id.to_string())),
+        items.len() == 2
+            && !items
+                .iter()
+                .any(|item| item.starts_with(&withdrawn.id.to_string())),
         "the follow-up and the steer are queued; the withdrawn one is gone",
     )?;
     check(

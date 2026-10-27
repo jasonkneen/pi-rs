@@ -349,6 +349,15 @@ fn provider_conversion_keeps_rejecting_strings_the_sdk_cannot_carry() {
         let message = Arc::new(json(message));
         assert!(harness::models::provider_messages(&[message], "anthropic-messages").is_err());
     }
+    // Codex sends system text as unsanitized `instructions`; other APIs strip it.
+    let system = Arc::new(json(
+        r#"{"role":"system","content":"s\ud800","timestamp":1}"#,
+    ));
+    assert!(
+        harness::models::provider_messages(std::slice::from_ref(&system), "openai-codex-responses")
+            .is_err()
+    );
+    assert!(harness::models::provider_messages(&[system], "openai-responses").is_ok());
     let options = JsonObject::try_from_value(json(r#"{"headers":{"x":"\ud800"}}"#)).unwrap();
     assert!(harness::models::provider_options(&options).is_err());
 }

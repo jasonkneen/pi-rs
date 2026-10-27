@@ -15,8 +15,15 @@ use std::{
 
 type JsonTask = Task<JsonValue, JsonValue, JsonValue>;
 
+/// When the first and the last phase started, to separate reservation from the commits that end the chain.
+static PHASES: parking_lot::Mutex<Option<(Instant, Instant)>> = parking_lot::Mutex::new(None);
+
 fn hold() -> JsonTask {
     let phase: PhaseHandler<JsonValue, JsonValue, JsonValue> = Arc::new(|_, runtime, context| {
+        let now = Instant::now();
+        let mut phases = PHASES.lock();
+        *phases = Some(phases.map_or((now, now), |(first, _)| (first, now)));
+        drop(phases);
         Box::pin(async move {
             runtime
                 .commit(
@@ -61,6 +68,9 @@ fn hold() -> JsonTask {
 
 struct Timings {
     create: Duration,
+    /// From the creating commit to the first and the last phase start.
+    first_phase: Duration,
+    last_phase: Duration,
     run: Duration,
     total: Duration,
 }
@@ -123,6 +133,7 @@ async fn chain(depth: usize, storage: Arc<dyn Storage>) -> Timings {
         .await
         .unwrap();
     let create = started.elapsed();
+    *PHASES.lock() = None;
     scheduler.resume().unwrap();
     scheduler.wait_for_task(leaf, &context).await.unwrap();
     scheduler.wait_for_task(first, &context).await.unwrap();
@@ -130,8 +141,11 @@ async fn chain(depth: usize, storage: Arc<dyn Storage>) -> Timings {
     let total = started.elapsed();
     assert_eq!(scheduler.index_sizes(), baseline);
     scheduler.session().close(&context).await.unwrap();
+    let (first, last) = PHASES.lock().unwrap();
     Timings {
         create,
+        first_phase: first - started - create,
+        last_phase: last - started - create,
         run: total - create,
         total,
     }
@@ -158,8 +172,8 @@ async fn deep_chain_benchmark() {
         ("sqlite", sqlite_chain(depth).await),
     ] {
         println!(
-            "{name} depth={depth} create={:?} run={:?} total={:?}",
-            timings.create, timings.run, timings.total
+            "{name} depth={depth} create={:?} first_phase={:?} last_phase={:?} run={:?} total={:?}",
+            timings.create, timings.first_phase, timings.last_phase, timings.run, timings.total
         );
     }
 }
@@ -172,9 +186,10 @@ async fn sqlite_commit_round_trips() {
     use pi_chord::sqlite::{SqliteDatabaseExt, SqliteExecutor, open_native_sqlite_database};
     let commits = 5_000i64;
     let directory = tempfile::tempdir().unwrap();
-    let database = open_native_sqlite_database(directory.path().join("worker.sqlite"), Default::default())
-        .await
-        .unwrap();
+    let database =
+        open_native_sqlite_database(directory.path().join("worker.sqlite"), Default::default())
+            .await
+            .unwrap();
     database
         .exec("CREATE TABLE ids (id INTEGER PRIMARY KEY, kind TEXT); CREATE TABLE tasks (id INTEGER PRIMARY KEY, record TEXT); CREATE TABLE meta (singleton INTEGER PRIMARY KEY, next INTEGER); INSERT INTO meta VALUES (1, 0)")
         .await
@@ -195,19 +210,43 @@ async fn sqlite_commit_round_trips() {
     }
     let worker = started.elapsed();
     let connection = rusqlite::Connection::open(directory.path().join("inline.sqlite")).unwrap();
-    connection.pragma_update(None, "journal_mode", "WAL").unwrap();
-    connection.pragma_update(None, "synchronous", "NORMAL").unwrap();
+    connection
+        .pragma_update(None, "journal_mode", "WAL")
+        .unwrap();
+    connection
+        .pragma_update(None, "synchronous", "NORMAL")
+        .unwrap();
     connection
         .execute_batch("CREATE TABLE ids (id INTEGER PRIMARY KEY, kind TEXT); CREATE TABLE tasks (id INTEGER PRIMARY KEY, record TEXT); CREATE TABLE meta (singleton INTEGER PRIMARY KEY, next INTEGER); INSERT INTO meta VALUES (1, 0)")
         .unwrap();
     let started = Instant::now();
     for id in 0..commits {
         connection.execute_batch("BEGIN IMMEDIATE").unwrap();
-        connection.prepare_cached("SELECT next FROM meta WHERE singleton = 1").unwrap().query([]).unwrap().next().unwrap();
-        connection.prepare_cached("SELECT kind FROM ids WHERE id = ?").unwrap().query([id]).unwrap().next().unwrap();
-        connection.prepare_cached("INSERT OR IGNORE INTO ids (id, kind) VALUES (?, 'task')").unwrap().execute([id]).unwrap();
+        connection
+            .prepare_cached("SELECT next FROM meta WHERE singleton = 1")
+            .unwrap()
+            .query([])
+            .unwrap()
+            .next()
+            .unwrap();
+        connection
+            .prepare_cached("SELECT kind FROM ids WHERE id = ?")
+            .unwrap()
+            .query([id])
+            .unwrap()
+            .next()
+            .unwrap();
+        connection
+            .prepare_cached("INSERT OR IGNORE INTO ids (id, kind) VALUES (?, 'task')")
+            .unwrap()
+            .execute([id])
+            .unwrap();
         connection.prepare_cached("INSERT INTO tasks (id, record) VALUES (?, '{}') ON CONFLICT(id) DO UPDATE SET record = excluded.record").unwrap().execute([id]).unwrap();
-        connection.prepare_cached("UPDATE meta SET next = ? WHERE singleton = 1").unwrap().execute([id]).unwrap();
+        connection
+            .prepare_cached("UPDATE meta SET next = ? WHERE singleton = 1")
+            .unwrap()
+            .execute([id])
+            .unwrap();
         connection.execute_batch("COMMIT").unwrap();
     }
     let inline = started.elapsed();
@@ -216,4 +255,49 @@ async fn sqlite_commit_round_trips() {
         worker.as_secs_f64() * 1e6 / commits as f64,
         inline.as_secs_f64() * 1e6 / commits as f64
     );
+}
+
+/// A transaction that cannot take the write lock at once waits for it on the worker, as before
+/// uncontended transactions began in place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn contended_sqlite_transactions_wait_for_the_write_lock() {
+    use pi_chord::sqlite::{
+        SqliteDatabase, SqliteDatabaseExt, SqliteExecutor, open_native_sqlite_database,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("shared.sqlite");
+    let first = open_native_sqlite_database(&path, Default::default())
+        .await
+        .unwrap();
+    first
+        .exec("CREATE TABLE rows (id INTEGER PRIMARY KEY)")
+        .await
+        .unwrap();
+    let second = open_native_sqlite_database(&path, Default::default())
+        .await
+        .unwrap();
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let (holding, held) = tokio::sync::oneshot::channel::<()>();
+    let holder = first.transaction(move |tx| async move {
+        tx.run("INSERT INTO rows (id) VALUES (1)", &[]).await?;
+        let _ = holding.send(());
+        let _ = released.await;
+        Ok(())
+    });
+    held.await.unwrap();
+    let waiter = second.transaction(|tx| async move {
+        tx.run("INSERT INTO rows (id) VALUES (2)", &[]).await?;
+        Ok(())
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    release.send(()).unwrap();
+    holder.await.unwrap();
+    waiter.await.unwrap();
+    let rows = second
+        .all("SELECT id FROM rows ORDER BY id", &[])
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    first.close().await.unwrap();
+    second.close().await.unwrap();
 }

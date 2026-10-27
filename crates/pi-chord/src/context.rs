@@ -330,7 +330,7 @@ pub enum AwaitError {
     #[error(transparent)]
     Aborted(#[from] AbortError),
     #[error(transparent)]
-    Task(#[from] tokio::task::JoinError),
+    Task(#[from] crate::rt::JoinError),
 }
 
 /// Run an operation independently and cancel only this waiter. Dropping the
@@ -340,7 +340,7 @@ where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    let handle = tokio::spawn(operation);
+    let handle = crate::rt::spawn(operation);
     let Some(signal) = &context.signal else {
         return Ok(handle.await?);
     };

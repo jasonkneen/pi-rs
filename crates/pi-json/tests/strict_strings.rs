@@ -7,7 +7,10 @@ fn string(units: Vec<u16>) -> Value {
 
 #[test]
 fn stringify_and_parse_round_trip_every_kind_of_unit() {
-    let mut units: Vec<u16> = "plain ascii, \"quotes\", back\\slash, \n\r\t\u{8}\u{c}\u{1}\u{1f}, ~ and \u{7f}".encode_utf16().collect();
+    let mut units: Vec<u16> =
+        "plain ascii, \"quotes\", back\\slash, \n\r\t\u{8}\u{c}\u{1}\u{1f}, ~ and \u{7f}"
+            .encode_utf16()
+            .collect();
     units.extend("é中🙂".encode_utf16());
     units.push(0xd800); // lone high surrogate
     units.extend("tail".encode_utf16());
@@ -17,7 +20,12 @@ fn stringify_and_parse_round_trip_every_kind_of_unit() {
     let value = string(units.clone());
     let text = stringify(&value);
     assert!(text.contains("\\ud800") && text.contains("\\udc00") && text.contains("\\ud83d"));
-    assert!(text.contains("\\u0001") && text.contains("\\u001f") && text.contains("\\n") && text.contains("\\\\"));
+    assert!(
+        text.contains("\\u0001")
+            && text.contains("\\u001f")
+            && text.contains("\\n")
+            && text.contains("\\\\")
+    );
     match parse(&text).unwrap() {
         Value::String(parsed) => assert_eq!(parsed.units(), units.as_slice()),
         other => panic!("{other:?}"),
@@ -26,10 +34,27 @@ fn stringify_and_parse_round_trip_every_kind_of_unit() {
 
 #[test]
 fn parse_handles_long_plain_runs_between_escapes_and_multibyte_characters() {
-    let text = format!(r#""{}\n{}é{}A""#, "a".repeat(5000), "b".repeat(3000), "c".repeat(10));
-    let Value::String(parsed) = parse(&text).unwrap() else { panic!() };
-    let expected: Vec<u16> = format!("{}\n{}é{}A", "a".repeat(5000), "b".repeat(3000), "c".repeat(10)).encode_utf16().collect();
+    let text = format!(
+        r#""{}\n{}é{}A""#,
+        "a".repeat(5000),
+        "b".repeat(3000),
+        "c".repeat(10)
+    );
+    let Value::String(parsed) = parse(&text).unwrap() else {
+        panic!()
+    };
+    let expected: Vec<u16> = format!(
+        "{}\n{}é{}A",
+        "a".repeat(5000),
+        "b".repeat(3000),
+        "c".repeat(10)
+    )
+    .encode_utf16()
+    .collect();
     assert_eq!(parsed.units(), expected.as_slice());
-    assert!(parse("\"a\u{1}b\"").is_err(), "raw control characters stay invalid");
+    assert!(
+        parse("\"a\u{1}b\"").is_err(),
+        "raw control characters stay invalid"
+    );
     assert!(parse(r#""abc"#).is_err());
 }

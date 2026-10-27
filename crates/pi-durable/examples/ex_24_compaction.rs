@@ -259,7 +259,9 @@ async fn main() -> Result<()> {
         .iter()
         .filter(|entry| is_kind(entry, "pi.assistant"))
         .map(message_text)
-        .all(|text| !text.starts_with("A detailed answer to \"Summarize the plan for my partner\""));
+        .all(|text| {
+            !text.starts_with("A detailed answer to \"Summarize the plan for my partner\"")
+        });
     check(unanswered, "the rejected request stayed unanswered")?;
     harness.close(&context).await
 }

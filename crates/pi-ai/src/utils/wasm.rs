@@ -76,31 +76,101 @@ where
 
 /// `tokio::task::JoinHandle` natively; on wasm32 the handle [`spawn`] returns.
 #[cfg(not(target_arch = "wasm32"))]
-pub use tokio::task::JoinHandle;
-
-/// `tokio::time::sleep` natively. wasm32 has no tokio timer driver, so the
-/// host's `setTimeout` (window, worker or Cloudflare Worker) resolves it.
-#[cfg(not(target_arch = "wasm32"))]
-pub use tokio::time::sleep;
+pub use tokio::task::{AbortHandle, JoinHandle};
+/// Aborts a task spawned with [`spawn`].
 #[cfg(target_arch = "wasm32")]
-pub fn sleep(duration: std::time::Duration) -> AssertSend<wasm_bindgen_futures::JsFuture> {
+pub use futures::future::AbortHandle;
+
+/// `tokio::time::{sleep, sleep_until, timeout, Instant}` natively (so paused
+/// test time still applies). wasm32 has no tokio timer driver: the host's
+/// `setTimeout` (window, worker or Cloudflare Worker) drives sleeps and the
+/// JavaScript clock drives [`Instant`].
+#[cfg(not(target_arch = "wasm32"))]
+pub use tokio::time::{Instant, error::Elapsed, sleep, sleep_until, timeout};
+#[cfg(target_arch = "wasm32")]
+pub use web_time::Instant;
+#[cfg(target_arch = "wasm32")]
+pub fn sleep_until(deadline: Instant) -> Sleep {
+    sleep(deadline.saturating_duration_since(Instant::now()))
+}
+/// The deadline of a [`timeout`] passed first.
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Elapsed;
+#[cfg(target_arch = "wasm32")]
+impl std::fmt::Display for Elapsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("deadline has elapsed")
+    }
+}
+#[cfg(target_arch = "wasm32")]
+impl std::error::Error for Elapsed {}
+#[cfg(target_arch = "wasm32")]
+pub async fn timeout<F: Future>(duration: std::time::Duration, future: F) -> Result<F::Output, Elapsed> {
+    let future = std::pin::pin!(future);
+    let timer = std::pin::pin!(sleep(duration));
+    match futures::future::select(future, timer).await {
+        futures::future::Either::Left((output, _)) => Ok(output),
+        futures::future::Either::Right(_) => Err(Elapsed),
+    }
+}
+/// `setTimeout` as a future; dropping it before it fires clears the timer, so a
+/// cancelled sleep does not keep a Worker or page busy.
+#[cfg(target_arch = "wasm32")]
+pub fn sleep(duration: std::time::Duration) -> Sleep {
     use wasm_bindgen::{JsCast, JsValue};
-    let promise = js_sys::Promise::new(&mut |resolve, _reject| {
-        let global = js_sys::global();
-        let set_timeout = js_sys::Reflect::get(&global, &JsValue::from_str("setTimeout"))
+    let global = js_sys::global();
+    let function = |name: &str| {
+        js_sys::Reflect::get(&global, &JsValue::from_str(name))
             .ok()
-            .and_then(|f| f.dyn_into::<js_sys::Function>().ok());
-        match set_timeout {
-            Some(set_timeout) => {
-                let _ = set_timeout.call2(&global, &resolve, &JsValue::from_f64(duration.as_secs_f64() * 1000.0));
-            }
-            // No timer host: resolve at once rather than never.
-            None => {
-                let _ = resolve.call0(&JsValue::NULL);
-            }
+            .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+    };
+    let (set_timeout, clear_timeout) = (function("setTimeout"), function("clearTimeout"));
+    let mut id = None;
+    let promise = js_sys::Promise::new(&mut |resolve, _reject| match &set_timeout {
+        Some(set_timeout) => {
+            id = set_timeout
+                .call2(&global, &resolve, &JsValue::from_f64(duration.as_secs_f64() * 1000.0))
+                .ok();
+        }
+        // No timer host: resolve at once rather than never.
+        None => {
+            let _ = resolve.call0(&JsValue::NULL);
         }
     });
-    AssertSend(wasm_bindgen_futures::JsFuture::from(promise))
+    Sleep { fired: wasm_bindgen_futures::JsFuture::from(promise), pending: id.zip(clear_timeout) }
+}
+#[cfg(target_arch = "wasm32")]
+pub struct Sleep {
+    fired: wasm_bindgen_futures::JsFuture,
+    /// The timer id and `clearTimeout` while the timer has not fired.
+    pending: Option<(wasm_bindgen::JsValue, js_sys::Function)>,
+}
+// SAFETY: wasm32 without atomics has exactly one thread.
+#[cfg(target_arch = "wasm32")]
+unsafe impl Send for Sleep {}
+// SAFETY: as above.
+#[cfg(target_arch = "wasm32")]
+unsafe impl Sync for Sleep {}
+#[cfg(target_arch = "wasm32")]
+impl Future for Sleep {
+    type Output = ();
+    fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        if std::pin::Pin::new(&mut self.fired).poll(cx).is_ready() {
+            self.pending = None;
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    }
+}
+#[cfg(target_arch = "wasm32")]
+impl Drop for Sleep {
+    fn drop(&mut self) {
+        if let Some((id, clear_timeout)) = self.pending.take() {
+            let _ = clear_timeout.call1(&wasm_bindgen::JsValue::UNDEFINED, &id);
+        }
+    }
 }
 
 /// `tokio::spawn`.
@@ -135,6 +205,9 @@ pub struct JoinHandle<T> {
 impl<T> JoinHandle<T> {
     pub fn abort(&self) {
         self.abort.abort();
+    }
+    pub fn abort_handle(&self) -> AbortHandle {
+        self.abort.clone()
     }
 }
 #[cfg(target_arch = "wasm32")]

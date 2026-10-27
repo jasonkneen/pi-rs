@@ -21,11 +21,12 @@ export function failure(value){if(foreignErrors.has(value.foreignId))return fore
 function trace(direction,frame){if(process.env.PI_DURABLE_NATIVE_TRACE){const row=JSON.stringify({at:performance.now(),pid:process.pid,threadId,direction,type:frame.type,id:frame.id,method:frame.method,operation:frame.args?.method,runtime:frame.runtime??frame.args?.runtime,callId:frame.args?.callId,run:frame.run??frame.args?.run,event:frame.event,...(frame.method==="codemode.vm.start"?{codePrefix:typeof frame.args?.code==="string"?frame.args.code.slice(0,256):undefined}:{}),error:frame.error??false,...(process.env.PI_DURABLE_NATIVE_TRACE_DETAIL==="1"?{frame}:{})})+"\n";if(bufferedTrace)bufferedTrace.push(row);else appendFileSync(process.env.PI_DURABLE_NATIVE_TRACE,row);}}
 function send(frame){trace("send",frame);port.postMessage(frame);}
 function fail(error){transportFailure=error;for(const [id,waiter] of pending){if(!waiter.sync){pending.delete(id);waiter.detach?.();waiter.reject(error);}}}
-function dispatch(frame,delivered=false){
+function dispatch(frame,delivered=false,held){
  // MessagePort can deliver a batch before running promise continuations.
  // A callback after a reply must follow that reply's queued continuations,
  // including when a synchronous caller is pumping the batch itself.
- if(!delivered&&frame.type==="callback"&&!frame.sync){queueMicrotask(()=>dispatch(frame,true));return;}
+ // Take the callback's context now: a later context.drop must not erase it before dispatch.
+ if(!delivered&&frame.type==="callback"&&!frame.sync){const context=contexts.get(frame.context);queueMicrotask(()=>dispatch(frame,true,context));return;}
  trace("receive",frame);
  if(frame.type==="context.drop"){contexts.delete(frame.id);return;}
  if(frame.type==="admitted"){const waiter=pending.get(frame.id);if(waiter)waiter.admitted=true;return;}
@@ -37,7 +38,8 @@ function dispatch(frame,delivered=false){
   if(frame.sync)synchronousCallbacks++;
   try{
    if(!handler)throw new Error(`Unknown native callback ${frame.method}`);
-   const value=handler(frame.args,contextAdapter?.decode(contexts.get(frame.context),frame.telemetry)??contexts.get(frame.context),frame);
+   const context=held??contexts.get(frame.context);
+   const value=handler(frame.args,contextAdapter?.decode(context,frame.telemetry)??context,frame);
    if(frame.sync){if(value&&typeof value.then==="function")throw new Error(`Synchronous callback returned a Promise: ${frame.method}`);reply(value);}
    else Promise.resolve(value).then(reply,reject);
   }catch(error){reject(error);}finally{if(frame.sync)synchronousCallbacks--;}

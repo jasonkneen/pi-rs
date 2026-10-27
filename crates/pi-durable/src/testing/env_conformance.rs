@@ -11,7 +11,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 type Env = Arc<dyn ExecutionEnv>;
@@ -140,14 +140,14 @@ async fn expect_change(
     let target = absolute(env, path).await?;
     let from = changes.lock().len();
     change.await?;
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = pi_chord::rt::Instant::now() + Duration::from_secs(3);
     loop {
         {
             let seen = changes.lock();
             if seen[from..].iter().any(|entry| covers(entry, &target)) {
                 return Ok(());
             }
-            if Instant::now() > deadline {
+            if pi_chord::rt::Instant::now() > deadline {
                 return Err(Error::message(format!(
                     "No change reported {}; got {:?}",
                     target.display(),
@@ -155,7 +155,7 @@ async fn expect_change(
                 )));
             }
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        pi_chord::rt::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -1008,7 +1008,7 @@ async fn watch_closed(env: Env) -> Result<()> {
     file(watcher.close(&c).await)?;
     file(watcher.close(&c).await)?;
     write(&env, "file.txt", "x").await?;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    pi_chord::rt::sleep(Duration::from_millis(300)).await;
     a.ok(changes.lock().is_empty(), "no changes after close")
 }
 
@@ -1174,8 +1174,8 @@ async fn exec_timeout_and_abort(env: Env, options: EnvConformanceOptions) -> Res
         ShellExecOptions::default(),
         &cancellable,
     );
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    pi_chord::rt::spawn(async move {
+        pi_chord::rt::sleep(Duration::from_millis(100)).await;
         controller.abort();
     });
     a.strict_equal(

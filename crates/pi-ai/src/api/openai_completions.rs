@@ -34,7 +34,10 @@ use crate::utils::identity::{ClientIdentityTarget, get_identity_headers};
 use crate::utils::json_parse::{parse_streaming_json_object, parse_tool_call_arguments};
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::provider_retry::{ProviderRetryOptions, retry_provider_request};
-use crate::utils::text::{get_system_message_text, render_system_message_update};
+use crate::utils::text::{
+    get_system_message_text, get_system_message_text_is_empty, render_system_message_update,
+    render_system_message_update_is_empty,
+};
 use crate::utils::transcript::{TranscriptToolSupport, get_declared_tools, resolve_transcript, resolve_transcript_tools};
 
 /// Version of the `openai` SDK whose request shape this module reproduces.
@@ -461,7 +464,8 @@ pub fn convert_messages(
                     params.push(json!({ "role": "system", "tools": convert_tools(&added, compat)? }));
                 }
                 let text = if i == 0 { get_system_message_text(system) } else { render_system_message_update(system) };
-                if !text.is_empty() {
+                let empty = if i == 0 { get_system_message_text_is_empty(system) } else { render_system_message_update_is_empty(system) };
+                if !empty {
                     params.push(json!({ "role": instruction_role, "content": text }));
                 }
                 last_role = Some("system");

@@ -1,6 +1,6 @@
 use std::any::Any;
 use std::sync::{Arc, Weak};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -191,11 +191,29 @@ fn carrier_get<'a>(carrier: &'a TelemetryCarrier, key: &str) -> Option<&'a Telem
     carrier.get_str(key)
 }
 
-fn carrier_id(carrier: &TelemetryCarrier) -> String {
+/// `${scope}:${span}`, keeping the carrier's UTF-16 units.
+fn carrier_id(carrier: &TelemetryCarrier) -> TelemetryText {
     let part = |key| {
-        carrier_get(carrier, key).map_or_else(|| "undefined".to_string(), ToString::to_string)
+        carrier_get(carrier, key).map_or_else(
+            || "undefined".encode_utf16().collect(),
+            |text| text.units().to_vec(),
+        )
     };
-    format!("{}:{}", part(SCOPE_KEY), part(SPAN_KEY))
+    let mut units = part(SCOPE_KEY);
+    units.push(u16::from(b':'));
+    units.extend(part(SPAN_KEY));
+    pi_json::strict::JsonString::from_utf16(units).into()
+}
+
+/// `[startedMs, traceId]` as `JSON.stringify` wrote it, keeping the trace ID's UTF-16 units.
+fn parse_cursor(cursor: &str) -> anyhow::Result<(f64, TelemetryText)> {
+    let value = pi_json::strict::parse(cursor).map_err(anyhow::Error::msg)?;
+    match value.as_array().map(Vec::as_slice) {
+        Some([started, pi_json::strict::Value::String(trace_id)]) if started.is_number() => {
+            Ok((started.as_f64().unwrap_or(f64::NAN), trace_id.into()))
+        }
+        _ => anyhow::bail!("invalid trace cursor"),
+    }
 }
 
 /// Identity of a context created by any in-memory recorder; survives settlement.
@@ -356,8 +374,8 @@ impl InMemoryTelemetryContext {
             .map(|span| StoredSpan {
                 id: carrier_id(&span.context),
                 trace_id: carrier_get(&span.context, TRACE_KEY)
-                    .map(ToString::to_string)
-                    .unwrap_or_default(),
+                    .cloned()
+                    .unwrap_or_else(|| "".into()),
                 parent_id: span.parent_context.as_ref().map(carrier_id),
                 name: span.name.clone(),
                 started_ms: span.started_ms,
@@ -377,8 +395,8 @@ impl InMemoryTelemetryContext {
                     .iter()
                     .map(|link| StoredLink {
                         trace_id: carrier_get(&link.context, TRACE_KEY)
-                            .map(ToString::to_string)
-                            .unwrap_or_default(),
+                            .cloned()
+                            .unwrap_or_else(|| "".into()),
                         span_id: carrier_id(&link.context),
                         attributes: Some(link.attributes.clone()),
                     })
@@ -479,17 +497,17 @@ impl InMemoryTelemetryContext {
         self.measurement_recorder(MetricKind::Histogram, name, options)
     }
 
-    pub fn get_trace(&self, trace_id: &str) -> Option<StoredTrace> {
+    pub fn get_trace(&self, trace_id: &TelemetryText) -> Option<StoredTrace> {
         let spans: Vec<StoredSpan> = self
             .stored_spans()
             .into_iter()
-            .filter(|span| span.trace_id == trace_id)
+            .filter(|span| &span.trace_id == trace_id)
             .collect();
         if spans.is_empty() {
             None
         } else {
             Some(StoredTrace {
-                trace_id: trace_id.to_string(),
+                trace_id: trace_id.clone(),
                 spans,
             })
         }
@@ -498,10 +516,10 @@ impl InMemoryTelemetryContext {
     pub fn find_traces(&self, query: &TraceQuery) -> anyhow::Result<TraceQueryResult> {
         let limit = query.limit.unwrap_or(20);
         let after = match &query.cursor {
-            Some(cursor) => Some(serde_json::from_str::<(f64, String)>(cursor)?),
+            Some(cursor) => Some(parse_cursor(cursor)?),
             None => None,
         };
-        let mut grouped: IndexMap<String, Vec<StoredSpan>> = IndexMap::new();
+        let mut grouped: IndexMap<TelemetryText, Vec<StoredSpan>> = IndexMap::new();
         for span in self.stored_spans() {
             grouped.entry(span.trace_id.clone()).or_default().push(span);
         }
@@ -543,7 +561,7 @@ impl InMemoryTelemetryContext {
                 format!(
                     "[{},{}]",
                     number_to_json(last.spans[0].started_ms),
-                    serde_json::to_string(&last.trace_id).unwrap_or_default()
+                    pi_json::strict::stringify(&last.trace_id.clone().into())
                 )
             })
         } else {
@@ -645,7 +663,7 @@ impl TelemetryStore for InMemoryTelemetryContext {
         InMemoryTelemetryContext::find_traces(self, &query)
     }
 
-    async fn get_trace(&self, trace_id: &str) -> anyhow::Result<Option<StoredTrace>> {
+    async fn get_trace(&self, trace_id: &TelemetryText) -> anyhow::Result<Option<StoredTrace>> {
         Ok(InMemoryTelemetryContext::get_trace(self, trace_id))
     }
 

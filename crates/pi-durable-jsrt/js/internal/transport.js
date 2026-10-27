@@ -91,11 +91,13 @@ function fail(error) {
   }
 }
 
-function dispatch(frame, delivered = false) {
+function dispatch(frame, delivered = false, held = undefined) {
   // A callback after a reply must follow that reply's queued continuations, including when a
-  // synchronous caller is pumping the batch itself.
+  // synchronous caller is pumping the batch itself. Its context is taken now: a `context.drop`
+  // later in the same batch must not erase the context the callback was sent with.
   if (!delivered && frame.type === "callback" && !frame.sync) {
-    queueMicrotask(() => dispatch(frame, true));
+    const context = contexts.get(frame.context);
+    queueMicrotask(() => dispatch(frame, true, context));
     return;
   }
   trace("receive", frame);
@@ -129,7 +131,8 @@ function dispatch(frame, delivered = false) {
     if (frame.sync) synchronousCallbacks++;
     try {
       if (!handler) throw new Error(`Unknown native callback ${frame.method}`);
-      const value = handler(frame.args, contextAdapter?.decode(contexts.get(frame.context), frame.telemetry) ?? contexts.get(frame.context), frame);
+      const context = held ?? contexts.get(frame.context);
+      const value = handler(frame.args, contextAdapter?.decode(context, frame.telemetry) ?? context, frame);
       if (frame.sync) {
         if (value && typeof value.then === "function") throw new Error(`Synchronous callback returned a Promise: ${frame.method}`);
         reply(value);
@@ -295,6 +298,17 @@ export const nativeTransport = {
       if (pending.has(id) && !waiter.admitted) drain(10);
     }
     return response;
+  },
+  /**
+   * Run a native `memory.call` now on this thread (no frames): `{ value, adopted }`, where
+   * `adopted` is the sequence a commit adopted. Throws the native failure.
+   */
+  memoryCall(args) {
+    start();
+    if (closed) throw new Error("Native durable transport closed");
+    const frame = JSON.parse(call("transport.memoryCall", transport, JSON.stringify(args)));
+    if (frame.error) throw failure(frame.error);
+    return { value: frame.missing ? undefined : frame.value, adopted: frame.adopted };
   },
   sync(method, args = {}) {
     start();

@@ -21,8 +21,8 @@
   {
    "location": "crates/pi-durable/src/harness/models.rs::provider_messages (used by models/collection.rs SdkCollection::stream_simple)",
    "before": "wire::decode of every durable message into pi_ai::Message; any lone surrogate (e.g. a tool output truncated mid-pair) rejected the whole model request",
-   "after": "For the nine APIs whose upstream request builders apply sanitizeSurrogates to user/assistant/thinking/tool-result text, those fields are stripped of unpaired units before decoding and each changed text is marked with pi-ai's #[serde(skip)] lone_surrogates_removed bit (TextContent, ThinkingContent, UserMessage). The SDK's blank-text checks that upstream runs before sanitizing (anthropic user string/assistant text/thinking, openai-completions user blocks/assistant text/thinking/tool results, openai-responses tool results, google text/thinking/tool results, mistral text/thinking, transform_messages unsigned thinking and cross-model text) honour the bit, so lone-surrogate-only text yields upstream's empty or whitespace text. Native text never sets the bit. All other strings still reject explicitly",
-   "test": "crates/pi-durable/tests/utf16_boundaries.rs::provider_text_strips_lone_surrogates_like_source_request_bodies (real Rust Anthropic request body vs upstream streamSimple body captured from a local server under Node) and ::provider_conversion_keeps_rejecting_strings_the_sdk_cannot_carry; ::sanitized_text_keeps_upstream_blank_checks_in_request_bodies (25 bodies: 5 APIs x 5 scenarios captured from upstream streamSimple on a local server, fixtures/utf16-provider-bodies.json; 11 differed before the bit)"
+   "after": "For the eight APIs whose upstream request builders apply sanitizeSurrogates to user/assistant/thinking/tool-result/system text (openai-completions, mistral, openai-responses, azure, anthropic, bedrock, google, vertex; codex too except its system text), those fields and system section values are stripped of unpaired units before decoding, and each changed text is marked with pi-ai's never-serialized bits: lone_surrogates_removed on TextContent/ThinkingContent/UserMessage, and content_lone_surrogates_removed/sections_lone_surrogates_removed on SystemMessage. The SDK's emptiness checks that upstream runs before sanitizing honour them: message text/thinking/tool-result checks in anthropic, openai-completions, openai-responses, google and mistral; transform_messages; system rendering (getSystemMessageText part filter, renderSystemMessageUpdate content check, getCurrentSystemMessage collapse) and each provider's system-text presence check (anthropic system/update blocks, openai-completions, openai-responses/azure, google systemInstruction, mistral, bedrock buildSystemPrompt). Codex sends system text as unsanitized instructions, so codex system messages with unpaired units still reject. Native text never sets the bits. All other strings still reject explicitly",
+   "test": "crates/pi-durable/tests/utf16_boundaries.rs::sanitized_text_keeps_upstream_blank_checks_in_request_bodies (54 bodies: 6 APIs x 9 scenarios incl. system content/blocks/sections/mid-conversation updates, captured from upstream streamSimple at the HTTP layer on a local HTTP/1.1 server, bedrock via AWS_BEDROCK_FORCE_HTTP1=1 NodeHttpHandler; fixtures/utf16-provider-bodies.json), ::provider_text_strips_lone_surrogates_like_source_request_bodies, ::provider_conversion_keeps_rejecting_strings_the_sdk_cannot_carry"
   },
   {
    "location": "crates/pi-durable/src/harness/models/collection.rs::SdkCollection::get_model; crates/pi-durable/src/codemode/models.rs::SdkCodemodeModels::{models,model}",
@@ -47,6 +47,12 @@
    "before": "Strings with unpaired units matched with U+FFFD in their place; patterns containing surrogate \\uXXXX escapes failed to compile in Rust regex and were silently ignored (always valid)",
    "after": "u-flag semantics: subject and pattern are code points; each unpaired surrogate (raw or \\uXXXX escape) maps to one private code point U+10F800+(unit-0xD800); escaped surrogate pairs combine to their code point",
    "test": "crates/pi-ai/src/utils/validation.rs::tests::utf16_patterns_follow_javascript_unicode_regexes (10 cases from TypeBox Compile under Node)"
+  },
+  {
+   "location": "crates/pi-telemetry/src/store.rs StoredSpan/StoredLink/StoredTrace IDs; crates/pi-telemetry/src/memory.rs carrier_id, get_trace, find_traces cursor and ordering; TelemetryText Ord",
+   "before": "IDs were String built with Display of carrier values (U+FFFD for unpaired units); trace grouping, getTrace and cursors lost the units; ordering compared UTF-8 bytes",
+   "after": "IDs are TelemetryText: `${scope}:${span}` and trace IDs keep carrier UTF-16 units; getTrace takes &TelemetryText; cursors are strict JSON.stringify([startedMs, traceId]); span and trace ordering compares UTF-16 code units like JavaScript `<`",
+   "test": "crates/pi-telemetry/tests/utf16_ids.rs::stored_ids_keep_lone_surrogates_and_javascript_order (pinned InMemoryTelemetryContext under Node with Date.now = () => 1000; includes U+10000 vs U+FFFF ordering)"
   }
  ],
  "open": [
@@ -69,22 +75,22 @@
    "reason": "Same as above"
   },
   {
-   "location": "System message text/sections, bedrock-converse-stream request text",
-   "upstream": "sanitizeSurrogates applied (anthropic checks rendered system text length before it; bedrock sanitizes before its blank checks)",
-   "native": "Stripped before decoding without the blank bit; not covered by the captured bodies (bedrock's upstream AWS SDK client could not be pointed at the local capture server)",
-   "reason": "Only lone-surrogate-only system text can differ"
-  },
-  {
    "location": "Regex stand-ins",
    "upstream": "u-flag RegExp on UTF-16",
    "native": "Real characters in U+10F800..=U+10FFFF collide with surrogate stand-ins",
    "reason": "Rust regex has no UTF-16 mode"
   },
   {
-   "location": "SpanAttributes keys, metric/event names, StoredSpan/StoredLink trace and span ids; compaction retry classification",
-   "upstream": "JavaScript strings",
-   "native": "UTF-8 keys from the fixed Durable schema; store ids render carrier values with Display; retry classification matches lossy error text",
-   "reason": "No durable data reaches these keys; lossy only for adapter-supplied lone-surrogate ids"
+   "location": "Telemetry attribute keys, metric/event/span names",
+   "upstream": "Every Durable and pi-ai attribute key, event and span name is a literal of the pinned schemas (harness/telemetry.ts, pi-ai telemetry); no durable data reaches a key",
+   "native": "UTF-8 String keys",
+   "reason": "Closed by construction: upstream cannot produce unpaired surrogates there"
+  },
+  {
+   "location": "render_trace output; compaction retry classification",
+   "upstream": "render returns a JavaScript string; retry classification matches error text",
+   "native": "render returns a UTF-8 String (IDs and attribute strings rendered with Display); retry classification matches lossy error text",
+   "reason": "Display/classification only, no durable value is altered"
   }
  ]
 }

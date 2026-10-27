@@ -117,7 +117,7 @@ fn spawn<T: 'static>(job: impl Future<Output = Result<T>> + 'static) -> StorageF
             .map_err(|_| Error::message("IndexedDB operation was dropped"))?
     }))
 }
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "indexeddb"))]
 impl IndexedDbStorage<web::WebIdbConnection> {
     /// `IndexedDbStorage.open(name)` over the global `indexedDB`.
     pub async fn open(name: &str) -> Result<Self> {

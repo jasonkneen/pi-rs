@@ -34,6 +34,18 @@ const fmt = (value) => {
   }
 };
 
+/** The two values as JSON (with lone surrogates and types visible) when that shows their difference. */
+function jsonDiff(received, expected) {
+  try {
+    const r = JSON.stringify(received);
+    const e = JSON.stringify(expected);
+    if (r === undefined || e === undefined) return "";
+    return r === e ? `\n(JSON-identical: the difference is in identity, prototypes, undefined members or asymmetric matchers)` : `\n- expected ${e}\n+ received ${r}`;
+  } catch {
+    return "";
+  }
+}
+
 const DEFAULT_TEST_TIMEOUT = 5000;
 const DEFAULT_HOOK_TIMEOUT = 10000;
 
@@ -626,7 +638,7 @@ const matchers = {
     return { pass: Object.is(received, expected), message: (not) => `expected ${fmt(received)} ${not ? "not " : ""}to be ${fmt(expected)} // Object.is equality` };
   },
   toEqual(received, expected) {
-    return { pass: equals(received, expected), message: (not) => `expected ${fmt(received)} ${not ? "not " : ""}to deeply equal ${fmt(expected)}` };
+    return { pass: equals(received, expected), message: (not) => `expected ${fmt(received)} ${not ? "not " : ""}to deeply equal ${fmt(expected)}${not ? "" : jsonDiff(received, expected)}` };
   },
   toStrictEqual(received, expected) {
     return { pass: equals(received, expected, true), message: (not) => `expected ${fmt(received)} ${not ? "not " : ""}to strictly equal ${fmt(expected)}` };
@@ -1375,12 +1387,16 @@ export const vitest = vi;
 // Runner
 // ---------------------------------------------------------------------------
 
-function withTimeout(run, ms, label) {
+function withTimeout(run, ms, label, controller) {
   return new Promise((resolve, reject) => {
     let timer;
     if (Number.isFinite(ms) && ms > 0) {
       timer = realTimeout(() => {
-        reject(new Error(`${label} timed out in ${ms}ms.`));
+        const error = new Error(`${label} timed out in ${ms}ms.`);
+        // Like vitest: the test context's `signal` aborts when the test times out, so work the
+        // test leaves running can stop before the next test starts.
+        controller?.abort(error);
+        reject(error);
       }, ms);
     }
     Promise.resolve()
@@ -1436,6 +1452,7 @@ function chain(suite) {
 const results = [];
 
 async function runTest(test, suiteFailure, skipAll) {
+  if (globalThis.process?.env?.PI_DURABLE_NATIVE_TRACE === "1") globalThis.process.stderr.write(`[test] ${test.name}\n`);
   const ancestorTitles = test.suite.titles();
   const fullName = [...ancestorTitles, test.name].join(" ");
   const entry = { ancestorTitles, title: test.name, fullName, status: "passed", duration: 0, failureMessages: [] };
@@ -1456,6 +1473,7 @@ async function runTest(test, suiteFailure, skipAll) {
   assertionCalls = 0;
   expectedAssertions = undefined;
   expectHasAssertions = false;
+  const controller = new AbortController();
   const context = {
     task: { name: test.name, fullName, suite: { name: test.suite.name } },
     expect,
@@ -1464,14 +1482,14 @@ async function runTest(test, suiteFailure, skipAll) {
     },
     onTestFinished,
     onTestFailed,
-    signal: new AbortController().signal,
+    signal: controller.signal,
   };
   const suites = chain(test.suite);
   const cleanups = [];
   let skipped = false;
   try {
     for (const suite of suites) await runHooks(suite, "beforeEach", context, cleanups);
-    await withTimeout(() => test.fn(context), test.timeout ?? test.suite.timeout ?? DEFAULT_TEST_TIMEOUT, "Test");
+    await withTimeout(() => test.fn(context), test.timeout ?? test.suite.timeout ?? DEFAULT_TEST_TIMEOUT, "Test", controller);
     if (expectedAssertions !== undefined && assertionCalls !== expectedAssertions) {
       throw new AssertionError(`expected number of assertions to be ${expectedAssertions}, but got ${assertionCalls}`);
     }

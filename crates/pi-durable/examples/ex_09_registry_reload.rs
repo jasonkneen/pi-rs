@@ -24,7 +24,9 @@ async fn main() -> Result<()> {
         &context,
     )
     .await?;
-    let root = harness.root(ConversationOptions::default(), &context).await?;
+    let root = harness
+        .root(ConversationOptions::default(), &context)
+        .await?;
     let tools = || async { tool_descriptions(&root.agent(&context).await?) };
 
     let before = tools().await?;
@@ -34,7 +36,10 @@ async fn main() -> Result<()> {
     registry.install(files("Search files, faster", &read))?;
     let reloaded = tools().await?;
     println!("after reload: {reloaded:?}");
-    assert_eq!(reloaded, ["read: Read a file", "grep: Search files, faster"]);
+    assert_eq!(
+        reloaded,
+        ["read: Read a file", "grep: Search files, faster"]
+    );
 
     // Another extension may wrap a tool by name. The wrap applies where the wrapping extension is
     // selected, and survives reloads of the wrapped tool.
@@ -49,11 +54,17 @@ async fn main() -> Result<()> {
     registry.install(audit.clone())?;
     let audited = tools().await?;
     println!("with audit: {audited:?}");
-    assert_eq!(audited, ["read: Read a file (audited)", "grep: Search files, faster"]);
+    assert_eq!(
+        audited,
+        ["read: Read a file (audited)", "grep: Search files, faster"]
+    );
     registry.install(files("Search files, much faster", &read))?;
     assert_eq!(
         tools().await?,
-        ["read: Read a file (audited)", "grep: Search files, much faster"],
+        [
+            "read: Read a file (audited)",
+            "grep: Search files, much faster"
+        ],
         "the wrap survives a reload of the wrapped tool"
     );
 
@@ -61,7 +72,10 @@ async fn main() -> Result<()> {
     registry.uninstall(&audit.name)?;
     let removed = tools().await?;
     println!("after uninstall: {removed:?}");
-    assert_eq!(removed, ["read: Read a file", "grep: Search files, much faster"]);
+    assert_eq!(
+        removed,
+        ["read: Read a file", "grep: Search files, much faster"]
+    );
 
     harness.close(&context).await
 }

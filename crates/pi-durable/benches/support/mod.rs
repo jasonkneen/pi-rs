@@ -49,7 +49,8 @@ unsafe impl GlobalAlloc for Counting {
         let moved = unsafe { System.realloc(pointer, layout, size) };
         if !moved.is_null() {
             if size >= layout.size() {
-                let now = LIVE.fetch_add(size - layout.size(), Ordering::Relaxed) + size - layout.size();
+                let now =
+                    LIVE.fetch_add(size - layout.size(), Ordering::Relaxed) + size - layout.size();
                 PEAK.fetch_max(now, Ordering::Relaxed);
             } else {
                 LIVE.fetch_sub(layout.size() - size, Ordering::Relaxed);
@@ -78,7 +79,10 @@ pub fn quick() -> bool {
 /// `PI_DURABLE_BENCH_SIZES`, else the quick or full list.
 pub fn sizes(full: &[usize], quick_sizes: &[usize]) -> Vec<usize> {
     if let Ok(list) = std::env::var("PI_DURABLE_BENCH_SIZES") {
-        let parsed: Vec<usize> = list.split(',').filter_map(|part| part.trim().parse().ok()).collect();
+        let parsed: Vec<usize> = list
+            .split(',')
+            .filter_map(|part| part.trim().parse().ok())
+            .collect();
         if !parsed.is_empty() {
             return parsed;
         }
@@ -92,7 +96,9 @@ pub fn kib(bytes: usize) -> String {
     format!("{:.1} KiB", bytes as f64 / 1024.0)
 }
 pub fn dir_size(path: &Path) -> usize {
-    let Ok(meta) = std::fs::metadata(path) else { return 0 };
+    let Ok(meta) = std::fs::metadata(path) else {
+        return 0;
+    };
     if meta.is_file() {
         return meta.len() as usize;
     }
@@ -138,9 +144,15 @@ pub fn install(registry: &Reg, extension: Ext) {
 }
 pub fn tool<F>(name: &str, description: &str, parameters: &str, execute: F) -> NativeTool
 where
-    F: Fn(JsonObject, ToolExecutionApi, Context) -> StorageFuture<ToolExecutionResult> + Send + Sync + 'static,
+    F: Fn(JsonObject, ToolExecutionApi, Context) -> StorageFuture<ToolExecutionResult>
+        + Send
+        + Sync
+        + 'static,
 {
-    NativeTool::new(ToolDeclaration::new(name, description, json(parameters)), Arc::new(execute))
+    NativeTool::new(
+        ToolDeclaration::new(name, description, json(parameters)),
+        Arc::new(execute),
+    )
 }
 pub fn text_result(text: &str) -> ToolExecutionResult {
     let block = object(&serde_json::json!({"type": "text", "text": text}).to_string());
@@ -177,7 +189,9 @@ pub fn answer(text: &str) -> FauxResponseStep {
 }
 pub fn root_options() -> ConversationOptions {
     ConversationOptions {
-        agent: Some(object(r#"{"model":{"provider":"faux","modelId":"faux-1"}}"#)),
+        agent: Some(object(
+            r#"{"model":{"provider":"faux","modelId":"faux-1"}}"#,
+        )),
         ..Default::default()
     }
 }
@@ -189,7 +203,11 @@ pub async fn assert_tool_succeeded(root: &Conversation, what: &str) -> Result<()
         .iter()
         .find(|entry| entry.kind.equals_str("pi.tool-result"))
         .ok_or_else(|| Error::message(format!("{what}: no tool result")))?;
-    let message = sj(entry.model.as_ref().and_then(|model| model.first()).expect("model message"));
+    let message = sj(entry
+        .model
+        .as_ref()
+        .and_then(|model| model.first())
+        .expect("model message"));
     if message["isError"] == true {
         return Err(Error::message(format!("{what}: a tool call failed")));
     }
@@ -209,10 +227,17 @@ pub struct Tally {
 }
 impl Tally {
     pub fn snapshot(&self) -> (u64, BTreeMap<String, usize>) {
-        (self.commits.load(Ordering::SeqCst), self.written.lock().clone())
+        (
+            self.commits.load(Ordering::SeqCst),
+            self.written.lock().clone(),
+        )
     }
 }
-pub fn delta(before: &BTreeMap<String, usize>, after: &BTreeMap<String, usize>, kind: &str) -> usize {
+pub fn delta(
+    before: &BTreeMap<String, usize>,
+    after: &BTreeMap<String, usize>,
+    kind: &str,
+) -> usize {
     after.get(kind).copied().unwrap_or(0) - before.get(kind).copied().unwrap_or(0)
 }
 pub fn total(written: &BTreeMap<String, usize>) -> usize {
@@ -242,7 +267,12 @@ macro_rules! forward {
     )*};
 }
 impl Storage for Counted {
-    fn commit(&self, writes: &[StorageWrite], adopt: Adopt, context: &Context) -> StorageFuture<Seq> {
+    fn commit(
+        &self,
+        writes: &[StorageWrite],
+        adopt: Adopt,
+        context: &Context,
+    ) -> StorageFuture<Seq> {
         self.tally.commits.fetch_add(1, Ordering::SeqCst);
         {
             let mut written = self.tally.written.lock();
@@ -256,7 +286,12 @@ impl Storage for Counted {
         let tally = self.tally.clone();
         let kinds: Vec<String> = writes
             .iter()
-            .map(|write| serde_json::to_value(write).unwrap_or_default()["type"].as_str().unwrap_or("?").to_string())
+            .map(|write| {
+                serde_json::to_value(write).unwrap_or_default()["type"]
+                    .as_str()
+                    .unwrap_or("?")
+                    .to_string()
+            })
             .collect();
         Box::pin(async move {
             let start = std::time::Instant::now();
@@ -271,7 +306,10 @@ impl Storage for Counted {
                     kinds
                 );
             }
-            tally.latencies.lock().push(start.elapsed().as_secs_f64() * 1000.0);
+            tally
+                .latencies
+                .lock()
+                .push(start.elapsed().as_secs_f64() * 1000.0);
             result
         })
     }
@@ -279,7 +317,11 @@ impl Storage for Counted {
         self.tally.reads.fetch_add(1, Ordering::SeqCst);
         self.inner.task(id, context)
     }
-    fn conversation(&self, id: ConversationId, context: &Context) -> StorageFuture<Option<ConversationRecord>> {
+    fn conversation(
+        &self,
+        id: ConversationId,
+        context: &Context,
+    ) -> StorageFuture<Option<ConversationRecord>> {
         self.tally.reads.fetch_add(1, Ordering::SeqCst);
         self.inner.conversation(id, context)
     }

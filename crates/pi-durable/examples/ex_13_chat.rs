@@ -46,7 +46,11 @@ async fn main() -> Result<()> {
     let transcript = root
         .entries(ConversationEntryQuery::default(), 10, None, &context)
         .await?;
-    let mut kinds: Vec<String> = transcript.items.iter().map(|e| e.kind.to_string()).collect();
+    let mut kinds: Vec<String> = transcript
+        .items
+        .iter()
+        .map(|e| e.kind.to_string())
+        .collect();
     kinds.reverse();
     println!("transcript: {kinds:?}");
     assert_eq!(kinds, ["pi.user", "pi.system", "pi.assistant"]);

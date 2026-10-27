@@ -224,7 +224,11 @@ async fn file_mutation_queue_orders_mutations_and_keeps_thrown_values() {
                 let release;
                 const gate = new Promise((r) => (release = r));
                 const order = [];
-                const first = withFileMutationQueue(env, "x", async () => {{ order.push("first:start"); await gate; order.push("first:end"); return 1; }}, context);
+                let started;
+                const entered = new Promise((r) => (started = r));
+                const first = withFileMutationQueue(env, "x", async () => {{ order.push("first:start"); started(); await gate; order.push("first:end"); return 1; }}, context);
+                // Calls run in the order their keys resolve (upstream's contract): queue the second once the first holds the file.
+                await entered;
                 const second = withFileMutationQueue(env, "./x", async () => {{ order.push("second"); return {{ two: 2 }}; }}, context);
                 await new Promise((r) => setTimeout(r, 20));
                 order.push("released");
@@ -354,5 +358,63 @@ async fn env_conformance_runs_native_cases_against_a_js_environment() {
     assert!(out["watchTimeouts"].as_u64().unwrap() >= 8);
     assert!(out["provided"].as_u64().unwrap() >= 10);
     assert!(calls(&host, "testing.envUse") >= 10);
+    rt.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn storage_benchmarks_run_on_memory_and_sqlite() {
+    let (rt, host) = runtime().await;
+    let out = run(
+        &rt,
+        "bench",
+        &format!(
+            r#"{PRELUDE}
+        import {{ MemoryStorage }} from "@earendil-works/pi-durable/storage/memory";
+        import {{ openNodeSqliteStorage }} from "@earendil-works/pi-durable/storage/sqlite/node";
+        import {{ seedStorageBenchmark, seedStorageWriteBenchmark, STORAGE_READ_BENCHMARKS, STORAGE_WRITE_BENCHMARKS,
+            STORAGE_MEMORY_SCALES, TIMING_SCALE, storageBenchmarkPrimaryRecordCount }} from "@earendil-works/pi-durable/testing";
+        const quick = {{ name: "quick", entryCount: 150, taskCount: 70, documentCount: 30 }};
+        async function measure(open) {{
+            const read = await open();
+            const dataset = await seedStorageBenchmark(read, quick);
+            const reads = [];
+            for (const b of STORAGE_READ_BENCHMARKS) reads.push([b.name, await b.run(read, dataset), b.expected(dataset)]);
+            await read.close(context);
+            const write = await open();
+            await seedStorageWriteBenchmark(write);
+            const writes = [];
+            for (const b of STORAGE_WRITE_BENCHMARKS) writes.push([b.name, await b.run(write), b.expected]);
+            await write.close(context);
+            return {{ reads, writes }};
+        }}
+        export async function run() {{
+            const root = temp();
+            try {{
+                let n = 0;
+                return {{
+                    memory: await measure(async () => new MemoryStorage()),
+                    sqlite: await measure(() => openNodeSqliteStorage(join(root, `bench-${{n++}}.sqlite`))),
+                    scales: STORAGE_MEMORY_SCALES.map((s) => s.name).concat(TIMING_SCALE.name),
+                    primary: storageBenchmarkPrimaryRecordCount(TIMING_SCALE),
+                }};
+            }} finally {{ rmSync(root, {{ recursive: true, force: true }}); }}
+        }}"#
+        ),
+    )
+    .await;
+    for backend in ["memory", "sqlite"] {
+        for kind in ["reads", "writes"] {
+            let rows = out[backend][kind].as_array().unwrap();
+            assert!(!rows.is_empty());
+            for row in rows {
+                assert_eq!(row[1], row[2], "{backend} {kind} {row}");
+            }
+        }
+    }
+    assert_eq!(out["memory"]["reads"].as_array().unwrap().len(), 12);
+    assert_eq!(out["scales"], json!(["1k", "10k", "timing"]));
+    // 1 root + 1000 entries + 300 tasks + 300 documents + 4 replay + 1 history + 8 * 33 fork records
+    assert_eq!(out["primary"], 1 + 1000 + 300 + 300 + 4 + 1 + 8 * 33);
+    assert!(calls(&host, "testing.") >= 2);
     rt.shutdown();
 }

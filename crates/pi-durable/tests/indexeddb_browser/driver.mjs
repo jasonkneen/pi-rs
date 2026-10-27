@@ -21,6 +21,7 @@ try{
   console.log(`IndexedDbStorage conformance ${variant}: ${result.passed} cases passed in Chrome`);
  }
  console.log(`Session over IndexedDbStorage (executor on the microtask queue): concurrent commits, snapshot, close, reopen ok (conversation ${out.session.conversation})`);
+ console.log(`Harness turn over IndexedDbStorage (faux provider, tool call, timer-paced stream, close/reopen): transcript ${out.harness.transcript.join(" > ")}`);
  // Rows the Rust adapter wrote, as browser JavaScript reads them, equal the reference rows.
  assert.deepStrictEqual(out.rustWritten,fixture.finalStores);
  console.log(`Chrome ${browser.version()}: ${out.rust.differentialChecks} browser/model differential checks; Rust-written stores equal reference (${Object.values(fixture.finalStores).reduce((n,s)=>n+s.rows.length,0)} rows, schema incl.); Rust read ${out.js.jsWrittenRows} JS-written rows`);

@@ -64,7 +64,12 @@ pub fn tool_descriptions(agent: &AgentView) -> Result<Vec<String>> {
         .typed::<NativeTool, NativeSection>()?
         .tools
         .iter()
-        .map(|tool| format!("{}: {}", tool.declaration.name, tool.declaration.description))
+        .map(|tool| {
+            format!(
+                "{}: {}",
+                tool.declaration.name, tool.declaration.description
+            )
+        })
         .collect())
 }
 pub fn extension_names(agent: &AgentView) -> Result<Vec<String>> {
@@ -139,7 +144,9 @@ pub async fn answer_text(
     let entry = conversation
         .commit(move |tx| async move { tx.entry(answer).await }, context)
         .await?;
-    let Some(message) = entry.and_then(|entry| entry.model).and_then(|m| m.into_iter().next())
+    let Some(message) = entry
+        .and_then(|entry| entry.model)
+        .and_then(|m| m.into_iter().next())
     else {
         return Ok(None);
     };

@@ -69,7 +69,7 @@ fn safe_now_falls_back_to_the_wall_clock_and_reports_the_first_failure_only() {
     let seen = calls.clone();
     let broken = safe_now(
         Some(Arc::new(move || {
-            if seen.fetch_add(1, Ordering::SeqCst) % 2 == 0 {
+            if seen.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) {
                 Err(Error::message("clock failed"))
             } else {
                 panic!("clock panicked")
@@ -221,7 +221,7 @@ async fn ending_a_run_settles_its_inputs_and_clears_the_live_run() {
                                 detail: None,
                             },
                         )?;
-                        Ok(live.read()?)
+                        live.read()
                     },
                     &context,
                 )

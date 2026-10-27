@@ -69,9 +69,10 @@ pub(super) fn register(m: &mut Methods) {
     m.sync("context.value", |_, args| {
         let context = ctx(&args, 0)?;
         let key = args.native::<Key>(1)?;
+        // `[value]` when the chain binds the key (even to `undefined`), `undefined` when it does not.
         Ok(context
             .value(&key)
-            .map(|value| value.as_ref().clone())
+            .map(|value| HostValue::Array(vec![value.as_ref().clone()]))
             .unwrap_or(HostValue::Undefined))
     });
     m.sync("context.toString", |_, args| {

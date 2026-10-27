@@ -5,6 +5,7 @@
 //! - `browser`: browser-vs-host-model differential scans, transaction semantics
 //!   and row interchange with the reference.
 mod browser;
+mod harness_turn;
 mod session;
 
 use pi_durable::{

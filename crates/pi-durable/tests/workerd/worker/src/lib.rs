@@ -2,7 +2,7 @@
 //! The JS class owns the Durable Object lifecycle; every behaviour under test runs here.
 //! `storage.test.ts` runs the storage conformance cases and the schema migration on the
 //! object's own SQLite through the JavaScript-backed adapter. The Harness wake scenarios
-//! (`wake.rs`, feature `wake`) are parked until the Harness builds for wasm32.
+//! (`wake.rs`, feature `wake`, class `WakeSession` in worker.mjs) run a Harness on the object.
 
 use pi_durable::{
     storage::sqlite::{
@@ -18,6 +18,8 @@ use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "wake")]
 mod wake;
+#[cfg(feature = "harness")]
+mod harness_turn;
 
 fn fail(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
@@ -33,7 +35,12 @@ pub struct Core {
 impl Core {
     pub async fn open(storage: JsValue) -> Result<Core, JsValue> {
         let host = JsStorage::new(storage.clone());
-        let sql = open_js_durable_object_sqlite_storage(storage, SqliteStorageOptions::default())
+        let sql = open_js_durable_object_sqlite_storage(
+            storage,
+            SqliteStorageOptions {
+                prefix: Some("core_".into()),
+            },
+        )
             .await
             .map_err(fail)?;
         Ok(Core {

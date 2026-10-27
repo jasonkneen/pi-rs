@@ -116,7 +116,9 @@ async fn main() -> Result<()> {
         &context,
     )
     .await?;
-    let root = harness.root(ConversationOptions::default(), &context).await?;
+    let root = harness
+        .root(ConversationOptions::default(), &context)
+        .await?;
 
     // Every task names its owner. This one belongs to the conversation.
     let task = payment.clone();
@@ -134,7 +136,9 @@ async fn main() -> Result<()> {
         )
         .await?;
     // The finished task record is the durable receipt.
-    let paid = harness.wait_for_task(payment_id.untyped(), &context).await?;
+    let paid = harness
+        .wait_for_task(payment_id.untyped(), &context)
+        .await?;
     println!("payment outcome: {:?}", paid.state);
     let TaskState::Terminal { outcome } = paid.into_record().state else {
         return Err(Error::message("payment did not finish"));

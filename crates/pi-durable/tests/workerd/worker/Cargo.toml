@@ -10,6 +10,9 @@ crate-type = ["cdylib", "rlib"]
 [workspace]
 
 [features]
+default = ["harness", "wake"]
+# The faux-provider Harness turn (harness_turn.rs, harness.test.ts).
+harness = ["dep:pi-ai", "dep:pi-chord", "dep:serde_json"]
 # Harness wake scenarios; needs the Harness to build for wasm32.
 wake = ["dep:pi-ai", "dep:pi-chord", "dep:anyhow", "dep:indexmap", "dep:serde_json", "dep:tokio"]
 

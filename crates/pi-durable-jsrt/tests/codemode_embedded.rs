@@ -153,3 +153,43 @@ async fn native_builtin_registrations_describe_the_native_tools() {
     assert_eq!(out["empty"], json!(true));
     rt.shutdown();
 }
+
+/// `execute` with live JS tools, and the remote sandbox served in process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn execute_runs_live_tools_locally_and_through_a_remote() {
+    let (rt, _host) = runtime().await;
+    let ns = rt
+        .eval_module(
+            r#"
+            import { CodemodeSandbox, RemoteCodemodeSandbox, serveCodemodeRemote } from "@earendil-works/pi-codemode";
+            const tools = [{ name: "add", execute: (args) => args.a + 1 }, { name: "fail", execute: () => { throw new Error("boom"); } }];
+            const code = "let caught; try { await tools.fail(); } catch (e) { caught = e.message; } return [await tools.add({ a: 1 }), caught];";
+            export async function run() {
+              const local = new CodemodeSandbox({ tools });
+              const exchanges = [];
+              const remote = new RemoteCodemodeSandbox({
+                tools,
+                remote: () => ({
+                  execute: (request, exchange) =>
+                    serveCodemodeRemote(structuredClone(request), async (messages) => {
+                      exchanges.push(messages.length);
+                      return structuredClone(await exchange(structuredClone(messages)));
+                    }),
+                }),
+              });
+              const results = [await local.execute(code), await remote.execute(code)];
+              await local.close();
+              await remote.close();
+              return { results: results.map((r) => [r.ok, r.value, r.calls.map((c) => c.status)]), exchanged: exchanges.length > 0 };
+            }
+            "#,
+            "/codemode-embedded-execute.mjs",
+        )
+        .await
+        .unwrap();
+    let out = ns.call_method("run", vec![]).await.unwrap();
+    let expected = json!([true, [2, "boom"], ["error", "ok"]]);
+    assert_eq!(out["results"], json!([expected.clone(), expected]), "{out}");
+    assert_eq!(out["exchanged"], json!(true));
+    rt.shutdown();
+}

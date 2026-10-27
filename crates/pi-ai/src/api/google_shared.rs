@@ -27,7 +27,7 @@ use crate::utils::headers::{provider_headers_to_record, to_provider_headers};
 use crate::utils::identity::{ClientIdentityTarget, get_identity_headers};
 use crate::utils::provider_retry::{AbortError, ProviderRetryOptions, retry_provider_request};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
-use crate::utils::text::get_system_message_text;
+use crate::utils::text::{get_system_message_text, get_system_message_text_is_empty};
 use crate::utils::transcript::{collapse_system_messages, get_current_tools, get_initial_system_message, without_initial_system_message};
 
 /// Version of `@google/genai` whose request shape this module reproduces.
@@ -1259,6 +1259,7 @@ pub fn build_params(model: &Model, context: &TranscriptContext, options: &Stream
         resolve_google_function_calling_mode(&current_tools, tool_choice.as_deref(), supports_strict)?
     };
     let system_instruction = initial_system.map(get_system_message_text).unwrap_or_default();
+    let system_instruction_empty = initial_system.is_none_or(get_system_message_text_is_empty);
 
     let mut config = Map::new();
     if let Some(temperature) = options.temperature {
@@ -1267,7 +1268,7 @@ pub fn build_params(model: &Model, context: &TranscriptContext, options: &Stream
     if let Some(max_tokens) = options.max_tokens {
         config.insert("maxOutputTokens".into(), json!(max_tokens));
     }
-    if !system_instruction.is_empty() {
+    if !system_instruction_empty {
         config.insert("systemInstruction".into(), json!(sanitize_surrogates(&system_instruction)));
     }
     if let Some(tools) = convert_tools(&current_tools, false, supports_strict)? {

@@ -67,16 +67,25 @@ struct Result_ {
 async fn open(backend: Backend, directory: &Path) -> Result<Arc<dyn Storage>> {
     Ok(match backend {
         Backend::Sqlite => Arc::new(
-            open_native_sqlite_storage(directory.join("session.sqlite"), NativeSqliteStorageOptions::default()).await?,
+            open_native_sqlite_storage(
+                directory.join("session.sqlite"),
+                NativeSqliteStorageOptions::default(),
+            )
+            .await?,
         ),
-        Backend::Jsonl => Arc::new(JsonlStorage::open_native(directory, &ctx(), Default::default()).await?),
+        Backend::Jsonl => {
+            Arc::new(JsonlStorage::open_native(directory, &ctx(), Default::default()).await?)
+        }
     })
 }
 
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 /// Unique base64 of `chars` characters: pseudo-random bytes, never repeated across calls.
 fn unique_image(chars: usize) -> String {
-    let mut state = SERIAL.fetch_add(1, Ordering::SeqCst).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut state = SERIAL
+        .fetch_add(1, Ordering::SeqCst)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        | 1;
     let bytes: Vec<u8> = (0..chars / 4 * 3)
         .map(|_| {
             state ^= state << 13;
@@ -90,16 +99,24 @@ fn unique_image(chars: usize) -> String {
 
 fn extension_for(scenario: Scenario, stored_live: Arc<AtomicUsize>, directory: PathBuf) -> Ext {
     let bytes = scenario.bytes;
-    let read_image = tool("read_image", "Read an image", r#"{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}"#, move |_, _, _| {
-        Box::pin(async move {
-            // One image, so programs get it as an image block. Unique per call.
-            let block = object(&json!({"type": "image", "data": unique_image(bytes), "mimeType": "image/png"}).to_string());
-            Ok(ToolExecutionResult {
-                output: Some(Arc::new(vec![Arc::new(block)])),
-                ..Default::default()
+    let read_image = tool(
+        "read_image",
+        "Read an image",
+        r#"{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}"#,
+        move |_, _, _| {
+            Box::pin(async move {
+                // One image, so programs get it as an image block. Unique per call.
+                let block = object(
+                    &json!({"type": "image", "data": unique_image(bytes), "mimeType": "image/png"})
+                        .to_string(),
+                );
+                Ok(ToolExecutionResult {
+                    output: Some(Arc::new(vec![Arc::new(block)])),
+                    ..Default::default()
+                })
             })
-        })
-    });
+        },
+    );
     let classify = tool(
         "classify",
         "Classify images",
@@ -113,26 +130,43 @@ fn extension_for(scenario: Scenario, stored_live: Arc<AtomicUsize>, directory: P
                         // The caller is the nested call's `parent`; its nested-call document holds the
                         // referenced result.
                         let me = api
-                            .get_task::<JsonValue>(TypedTaskId::from_untyped(api.task_id().untyped()), &context)
+                            .get_task::<JsonValue>(
+                                TypedTaskId::from_untyped(api.task_id().untyped()),
+                                &context,
+                            )
                             .await?
                             .ok_or_else(|| bench_err("the classify task is missing"))?;
                         let me = sj(&pi_chord::json::to_value(&me.info.input).map_err(bench_err)?);
                         if me["kind"] != "nested" {
-                            return Err(bench_err("classify resolves references only as a nested call"));
+                            return Err(bench_err(
+                                "classify resolves references only as a nested call",
+                            ));
                         }
                         let parent = TaskId::from_raw(me["parent"].as_i64().unwrap_or(0));
                         let source = api
-                            .get_task::<JsonValue>(TypedTaskId::from_untyped(TaskId::from_raw(source)), &context)
+                            .get_task::<JsonValue>(
+                                TypedTaskId::from_untyped(TaskId::from_raw(source)),
+                                &context,
+                            )
                             .await?
                             .ok_or_else(|| bench_err("the referenced task is missing"))?;
-                        let source = sj(&pi_chord::json::to_value(&source.info.input).map_err(bench_err)?);
+                        let source =
+                            sj(&pi_chord::json::to_value(&source.info.input).map_err(bench_err)?);
                         if source["kind"] != "nested" {
                             return Err(bench_err("a reference names a nested call"));
                         }
                         let key = JsonString::from(source["key"].as_str().unwrap_or(""));
-                        let stored = api.snapshot_family(&NESTED_CALL_DOC, parent, key, &context).await?;
-                        let block = stored.and_then(|state| state.result.as_ref().and_then(|result| result.structured_output.clone()));
-                        data = block.and_then(|block| sj(&block)["data"].as_str().map(str::to_string));
+                        let stored = api
+                            .snapshot_family(&NESTED_CALL_DOC, parent, key, &context)
+                            .await?;
+                        let block = stored.and_then(|state| {
+                            state
+                                .result
+                                .as_ref()
+                                .and_then(|result| result.structured_output.clone())
+                        });
+                        data =
+                            block.and_then(|block| sj(&block)["data"].as_str().map(str::to_string));
                     }
                     let length = data.as_ref().map(String::len);
                     if length != Some(bytes) {
@@ -157,10 +191,16 @@ fn extension_for(scenario: Scenario, stored_live: Arc<AtomicUsize>, directory: P
                             "read_image",
                             object(&json!({"n": n}).to_string()),
                             &context,
-                            NestedCallOptions { key: Some(format!("read{n}").into()), ..Default::default() },
+                            NestedCallOptions {
+                                key: Some(format!("read{n}").into()),
+                                ..Default::default()
+                            },
                         )
                         .await?;
-                    let image = sj(&read.structured_output.clone().ok_or_else(|| bench_err("no image result"))?);
+                    let image = sj(&read
+                        .structured_output
+                        .clone()
+                        .ok_or_else(|| bench_err("no image result"))?);
                     let argument: Value = if scenario.variant == Variant::Inline {
                         json!({"type": "image", "data": image["data"], "mimeType": image["mimeType"]})
                     } else {
@@ -171,11 +211,17 @@ fn extension_for(scenario: Scenario, stored_live: Arc<AtomicUsize>, directory: P
                             "classify",
                             object(&json!({"images": [argument]}).to_string()),
                             &context,
-                            NestedCallOptions { key: Some(format!("classify{n}").into()), ..Default::default() },
+                            NestedCallOptions {
+                                key: Some(format!("classify{n}").into()),
+                                ..Default::default()
+                            },
                         )
                         .await?;
                     if classified.is_error {
-                        return Err(bench_err(format!("classify {n} failed: {:?}", classified.diagnostics)));
+                        return Err(bench_err(format!(
+                            "classify {n} failed: {:?}",
+                            classified.diagnostics
+                        )));
                     }
                 }
                 stored_live.store(dir_size(&directory), Ordering::SeqCst);
@@ -196,17 +242,36 @@ async fn run_scenario(scenario: Scenario) -> Result<Result_> {
     let (models, faux) = faux(fast());
     let stored_live = Arc::new(AtomicUsize::new(0));
     let registry = registry();
-    install(&registry, extension_for(scenario, stored_live.clone(), directory.path().to_path_buf()));
+    install(
+        &registry,
+        extension_for(
+            scenario,
+            stored_live.clone(),
+            directory.path().to_path_buf(),
+        ),
+    );
     let base = live_bytes() as isize;
     let (storage, tally) = Counted::wrap(open(scenario.backend, directory.path()).await?);
     let context = ctx();
-    let harness = Harness::open(storage, HarnessOptions::new(registry.clone(), models.clone()), &context).await?;
+    let harness = Harness::open(
+        storage,
+        HarnessOptions::new(registry.clone(), models.clone()),
+        &context,
+    )
+    .await?;
     let root = harness.root(root_options(), &context).await?;
-    faux.set_responses(vec![call("script", json!({"count": scenario.count}), "s"), answer("done")]);
+    faux.set_responses(vec![
+        call("script", json!({"count": scenario.count}), "s"),
+        answer("done"),
+    ]);
     let (commits_before, written_before) = tally.snapshot();
     reset_peak();
     let started = Instant::now();
-    let settled = root.submit(SubmissionDraft::input("run"), &context).await?.wait(&context).await?;
+    let settled = root
+        .submit(SubmissionDraft::input("run"), &context)
+        .await?
+        .wait(&context)
+        .await?;
     if settled.as_record().state.status() != SubmissionStatus::Done {
         return Err(bench_err("run did not finish"));
     }
@@ -233,14 +298,24 @@ async fn run_scenario(scenario: Scenario) -> Result<Result_> {
     let stored_closed = dir_size(directory.path());
 
     let reopened_storage = open(scenario.backend, directory.path()).await?;
-    let reopened = Harness::open(reopened_storage.clone(), HarnessOptions::new(registry, models), &context).await?;
+    let reopened = Harness::open(
+        reopened_storage.clone(),
+        HarnessOptions::new(registry, models),
+        &context,
+    )
+    .await?;
     let reopened_heap = live_bytes() as isize - base;
     let stored_reopened = dir_size(directory.path());
     let (mut nested_tasks, mut largest_task) = (0, 0);
     let mut cursor: Option<Cursor> = None;
     loop {
-        let query = TaskQuery { kind: Some("pi.tool".into()), ..Default::default() };
-        let page = reopened_storage.scan_tasks(&query, 50, cursor.as_ref(), &context).await?;
+        let query = TaskQuery {
+            kind: Some("pi.tool".into()),
+            ..Default::default()
+        };
+        let page = reopened_storage
+            .scan_tasks(&query, 50, cursor.as_ref(), &context)
+            .await?;
         for record in &page.items {
             let value = serde_json::to_value(record).map_err(bench_err)?;
             if value["input"]["kind"] == "nested" {
@@ -257,7 +332,10 @@ async fn run_scenario(scenario: Scenario) -> Result<Result_> {
     Ok(Result_ {
         commits: commits - commits_before,
         ms,
-        written: written.iter().map(|(k, v)| (k.clone(), v - written_before.get(k).copied().unwrap_or(0))).collect(),
+        written: written
+            .iter()
+            .map(|(k, v)| (k.clone(), v - written_before.get(k).copied().unwrap_or(0)))
+            .collect(),
         stored_live: stored_live.load(Ordering::SeqCst),
         stored_run,
         stored_closed,
@@ -278,28 +356,60 @@ fn smib(bytes: isize) -> String {
 #[tokio::main]
 async fn main() -> Result<()> {
     let counts = sizes(&[50, 200], &[10]);
-    let counts = match std::env::args().skip(1).find_map(|arg| arg.parse::<usize>().ok()) {
+    let counts = match std::env::args()
+        .skip(1)
+        .find_map(|arg| arg.parse::<usize>().ok())
+    {
         Some(count) => vec![count],
         None => counts,
     };
     let bytes = if quick() { 256 * 1024 } else { 1024 * 1024 };
-    println!("Images: {} KiB base64 each, read then classified sequentially in one script call", bytes / 1024);
+    println!(
+        "Images: {} KiB base64 each, read then classified sequentially in one script call",
+        bytes / 1024
+    );
     println!(
         "backend | variant   | count | commits, ms | written: all (task / doc create / doc change / entry) | stored: live / run / closed / reopened | heap: peak; settled / idle / reopened | nested tasks, largest task"
     );
     for count in counts {
         for backend in [Backend::Sqlite, Backend::Jsonl] {
             for variant in [Variant::Inline, Variant::Reference] {
-                let label = format!("{}-{}", if backend == Backend::Sqlite { "sqlite" } else { "jsonl" }, if variant == Variant::Inline { "inline" } else { "reference" });
+                let label = format!(
+                    "{}-{}",
+                    if backend == Backend::Sqlite {
+                        "sqlite"
+                    } else {
+                        "jsonl"
+                    },
+                    if variant == Variant::Inline {
+                        "inline"
+                    } else {
+                        "reference"
+                    }
+                );
                 if std::env::var("PI_DURABLE_BENCH_ONLY").is_ok_and(|only| only != label) {
                     continue;
                 }
-                let result = run_scenario(Scenario { backend, variant, count, bytes }).await?;
+                let result = run_scenario(Scenario {
+                    backend,
+                    variant,
+                    count,
+                    bytes,
+                })
+                .await?;
                 let get = |kind: &str| result.written.get(kind).copied().unwrap_or(0);
                 println!(
                     "{:<7} | {:<9} | {:<5} | {}, {} ms | {} ({} / {} / {} / {}) | {} / {} / {} / {} | {}; {} / {} / {} | {}, {}",
-                    if backend == Backend::Sqlite { "sqlite" } else { "jsonl" },
-                    if variant == Variant::Inline { "inline" } else { "reference" },
+                    if backend == Backend::Sqlite {
+                        "sqlite"
+                    } else {
+                        "jsonl"
+                    },
+                    if variant == Variant::Inline {
+                        "inline"
+                    } else {
+                        "reference"
+                    },
                     count,
                     result.commits,
                     result.ms,

@@ -1,4 +1,3 @@
-//! (Parked until the Harness builds for wasm32: enable with the `wake` feature.)
 //! The Rust Durable Object under test: the object-side half of upstream's
 //! `test-workers/worker.ts`, compiled to wasm and driven from `worker.mjs`. The JS
 //! class owns the Durable Object lifecycle; every behaviour under test runs here.
@@ -12,18 +11,15 @@ use pi_ai::{
         FauxResponseStep, RegisterFauxProviderOptions, faux_provider, faux_text_message,
     },
 };
+use pi_durable::storage::sqlite::cloudflare_js::open_js_durable_object_sqlite_storage;
 use pi_durable::{
     harness::{runtime::TaskRuntime, scheduler::Wake, state::NextTaskState},
-    storage::{
-        StorageFuture,
-        sqlite::{
-            SqliteStorageOptions, open_js_durable_object_sqlite_storage,
-        },
-    },
-    worker::{DurableObjectHost, KvHost, js::JsStorage, workers_timer},
+    storage::{StorageFuture, sqlite::SqliteStorageOptions},
     worker::WakeSession,
+    worker::{DurableObjectHost, KvHost, js::JsStorage, workers_timer},
     *,
 };
+use std::result::Result;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
@@ -91,23 +87,25 @@ fn reminder() -> Task<JsonValue, JsonValue, JsonValue> {
             ),
             (
                 "deliver".into(),
-                Arc::new(|_task: RunningTask, runtime: TaskRuntime, context: Context| {
-                    Box::pin(async move {
-                        let woke = runtime.now().unwrap();
-                        runtime
-                            .commit(
-                                move |_, _| async move {
-                                    Ok(Some(NextTaskState::Terminal {
-                                        outcome: TaskOutcome::Completed {
-                                            result: json(&format!("{woke}")),
-                                        },
-                                    }))
-                                },
-                                &context,
-                            )
-                            .await
-                    }) as StorageFuture<()>
-                }),
+                Arc::new(
+                    |_task: RunningTask, runtime: TaskRuntime, context: Context| {
+                        Box::pin(async move {
+                            let woke = runtime.now().unwrap();
+                            runtime
+                                .commit(
+                                    move |_, _| async move {
+                                        Ok(Some(NextTaskState::Terminal {
+                                            outcome: TaskOutcome::Completed {
+                                                result: json(&format!("{woke}")),
+                                            },
+                                        }))
+                                    },
+                                    &context,
+                                )
+                                .await
+                        }) as StorageFuture<()>
+                    },
+                ),
             ),
         ]),
         abort: Arc::new(|_, runtime, context| {
@@ -169,7 +167,7 @@ fn step(kv: Arc<JsStorage>, hanging: Arc<tokio::sync::Notify>) -> FauxResponseSt
 
 /// One Durable Object instance's Harness, as `TestSession` in `worker.ts`.
 #[wasm_bindgen]
-pub struct Core {
+pub struct WakeCore {
     session: WakeSession,
     hanging: Arc<tokio::sync::Notify>,
     kv: Arc<JsStorage>,
@@ -177,10 +175,10 @@ pub struct Core {
 }
 
 #[wasm_bindgen]
-impl Core {
+impl WakeCore {
     /// Run in the object's constructor, inside `blockConcurrencyWhile`. `storage` is
     /// `ctx.storage`; `abort` is called with a reason to reset the object.
-    pub async fn open(storage: JsValue, abort: js_sys::Function) -> Result<Core, JsValue> {
+    pub async fn open(storage: JsValue, abort: js_sys::Function) -> Result<WakeCore, JsValue> {
         let host = Arc::new(JsStorage::new(storage.clone()));
         let abort = Local(abort);
         let hanging = Arc::new(tokio::sync::Notify::new());
@@ -188,7 +186,11 @@ impl Core {
             tokens_per_second: Some(f64::INFINITY),
             ..Default::default()
         });
-        faux.set_responses((0..8).map(|_| step(host.clone(), hanging.clone())).collect());
+        faux.set_responses(
+            (0..8)
+                .map(|_| step(host.clone(), hanging.clone()))
+                .collect(),
+        );
         let models = Models::default();
         models.set_provider(faux.provider);
         let registry =
@@ -217,7 +219,7 @@ impl Core {
         )
         .await
         .map_err(fail)?;
-        Ok(Core {
+        Ok(WakeCore {
             session,
             hanging,
             kv: host,
@@ -279,7 +281,11 @@ impl Core {
             when_busy: None,
             entry: None,
         };
-        self.root().await?.submit(draft, &Context::default()).await.map_err(fail)
+        self.root()
+            .await?
+            .submit(draft, &Context::default())
+            .await
+            .map_err(fail)
     }
     /// Arm before admitting work: a process that dies after the commit is still woken.
     pub async fn submit(&self, text: String, request_id: String) -> Result<(), JsValue> {
@@ -289,7 +295,12 @@ impl Core {
     /// The assistant text a submission settled with, resubmitting its request ID.
     pub async fn answer(&self, text: String, request_id: String) -> Result<String, JsValue> {
         let context = Context::default();
-        let settled = self.admit(&text, &request_id).await?.wait(&context).await.map_err(fail)?;
+        let settled = self
+            .admit(&text, &request_id)
+            .await?
+            .wait(&context)
+            .await
+            .map_err(fail)?;
         let SubmissionState::InputDone { answer, .. } = settled.as_record().state.clone() else {
             return Err(fail(format!("Unexpected {:?}", settled.as_record().state)));
         };
@@ -300,9 +311,13 @@ impl Core {
             .map_err(fail)?
             .ok_or_else(|| fail("Missing answer entry"))?
             .entry;
-        let message = serde_json::to_value(&entry.model.ok_or_else(|| fail("No model message"))?[0])
-            .map_err(fail)?;
-        Ok(message["content"][0]["text"].as_str().unwrap_or_default().to_owned())
+        let message =
+            serde_json::to_value(&entry.model.ok_or_else(|| fail("No model message"))?[0])
+                .map_err(fail)?;
+        Ok(message["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
     }
     /// Create a reminder task sleeping until `at`; its id.
     pub async fn remind(&self, at: f64) -> Result<f64, JsValue> {
@@ -355,7 +370,11 @@ impl Core {
     }
     /// Close the Harness within the caller's time limit, as an eviction would.
     pub async fn close(&self) -> Result<(), JsValue> {
-        self.session.harness().close(&Context::default()).await.map_err(fail)
+        self.session
+            .harness()
+            .close(&Context::default())
+            .await
+            .map_err(fail)
     }
 }
 
@@ -372,4 +391,3 @@ pub fn timer_policy() -> bool {
     let timers = workers_timer();
     timers(Box::new(|| {}), 10.0, true).is_none() && timers(Box::new(|| {}), 10.0, false).is_some()
 }
-

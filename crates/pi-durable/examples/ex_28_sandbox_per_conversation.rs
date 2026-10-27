@@ -21,7 +21,9 @@ static SANDBOX: LazyLock<LatestConversationDocToken<SandboxState>> = LazyLock::n
     define_doc(DocDefinition::new(
         "app.sandbox",
         1,
-        LatestConversationScope { fork: LatestFork::Initial },
+        LatestConversationScope {
+            fork: LatestFork::Initial,
+        },
         || Ok(SandboxState::default()),
         |_, _, _| false,
     ))
@@ -48,7 +50,10 @@ async fn main() -> Result<()> {
     // Committed reads only; a conversation without a sandbox gets no environment, so its tools fail cleanly.
     options.env = Some(Arc::new(|target, env_context| {
         Box::pin(async move {
-            let sandbox = target.read.snapshot(&SANDBOX, target.conversation_id, &env_context).await?;
+            let sandbox = target
+                .read
+                .snapshot(&SANDBOX, target.conversation_id, &env_context)
+                .await?;
             match sandbox.and_then(|sandbox| sandbox.path.clone()) {
                 Some(path) => Ok(Some(native_env(std::path::Path::new(&path))?)),
                 None => Ok(None),
@@ -90,14 +95,32 @@ async fn main() -> Result<()> {
     };
     let (alice, alice_dir) = conversation_for("alice").await?;
     let (bob, bob_dir) = conversation_for("bob").await?;
-    alice.submit(SubmissionDraft::input("Leave a note."), &context).await?.wait(&context).await?;
-    bob.submit(SubmissionDraft::input("Leave a note."), &context).await?.wait(&context).await?;
-    let read = |dir: &tempfile::TempDir| std::fs::read_to_string(dir.path().join("note.txt")).unwrap_or_default();
+    alice
+        .submit(SubmissionDraft::input("Leave a note."), &context)
+        .await?
+        .wait(&context)
+        .await?;
+    bob.submit(SubmissionDraft::input("Leave a note."), &context)
+        .await?
+        .wait(&context)
+        .await?;
+    let read = |dir: &tempfile::TempDir| {
+        std::fs::read_to_string(dir.path().join("note.txt")).unwrap_or_default()
+    };
     println!("alice's sandbox: {}", read(&alice_dir));
     println!("bob's sandbox: {}", read(&bob_dir));
-    check(read(&alice_dir) == "from alice", "alice's note landed in alice's sandbox")?;
-    check(read(&bob_dir) == "from bob", "bob's note landed in bob's sandbox")?;
-    check(!alice_dir.path().join("from bob").exists(), "sandboxes are separate")?;
+    check(
+        read(&alice_dir) == "from alice",
+        "alice's note landed in alice's sandbox",
+    )?;
+    check(
+        read(&bob_dir) == "from bob",
+        "bob's note landed in bob's sandbox",
+    )?;
+    check(
+        !alice_dir.path().join("from bob").exists(),
+        "sandboxes are separate",
+    )?;
 
     // A conversation without a sandbox has no environment; its tool call fails cleanly.
     let carol = harness
@@ -109,12 +132,26 @@ async fn main() -> Result<()> {
             &context,
         )
         .await?;
-    let settled = carol.submit(SubmissionDraft::input("Leave a note."), &context).await?.wait(&context).await?;
-    check(status_of(&settled) == SubmissionStatus::Done, "the run still completes")?;
+    let settled = carol
+        .submit(SubmissionDraft::input("Leave a note."), &context)
+        .await?
+        .wait(&context)
+        .await?;
+    check(
+        status_of(&settled) == SubmissionStatus::Done,
+        "the run still completes",
+    )?;
     let failure = last_tool_result(&carol).await?;
     println!("carol's tool result: {failure}");
     let entries = transcript(&carol, 20).await?;
-    let result = entries.iter().find(|e| is_kind(e, "pi.tool-result")).and_then(message).unwrap();
-    check(result["isError"] == true, "the missing environment is an error result, not a crash")?;
+    let result = entries
+        .iter()
+        .find(|e| is_kind(e, "pi.tool-result"))
+        .and_then(message)
+        .unwrap();
+    check(
+        result["isError"] == true,
+        "the missing environment is an error result, not a crash",
+    )?;
     harness.close(&context).await
 }

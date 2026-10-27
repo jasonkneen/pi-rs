@@ -527,6 +527,9 @@ impl JsExtensionHost {
                 }
             })
             .await?;
+            // `@earendil-works/pi-durable[/…]` and `@earendil-works/chord[/…]`: the embedded packages
+            // over native pi-durable/pi-chord (crates/pi-durable-jsrt; js/EXPORTS.md).
+            pi_durable_jsrt::install(&rt2, pi_durable_jsrt::HostOptions::default()).await?;
             let glue = rt2.import(BRIDGE_SPECIFIER).await?;
             Ok::<JsHandle, pi_jsrt::Error>(glue)
         };

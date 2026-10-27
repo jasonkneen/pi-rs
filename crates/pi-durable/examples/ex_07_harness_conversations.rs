@@ -24,8 +24,11 @@ async fn main() -> Result<()> {
         &context,
     )
     .await?;
-    let root = harness.root(ConversationOptions::default(), &context).await?;
-    root.configure(obj(r#"{"thinkingLevel":"high"}"#), &context).await?;
+    let root = harness
+        .root(ConversationOptions::default(), &context)
+        .await?;
+    root.configure(obj(r#"{"thinkingLevel":"high"}"#), &context)
+        .await?;
 
     // Conversation handles bind commits to their conversation. An entry token types an entry kind.
     let message: Entry<Payload> = define_entry("message")?;
@@ -41,7 +44,9 @@ async fn main() -> Result<()> {
                         &Payload {
                             from: "example".into(),
                         },
-                        Some(vec![json(r#"{"role":"user","content":"hello","timestamp":1}"#)]),
+                        Some(vec![json(
+                            r#"{"role":"user","content":"hello","timestamp":1}"#,
+                        )]),
                     )
                     .await
             },

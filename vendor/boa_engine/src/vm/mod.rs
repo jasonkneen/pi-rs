@@ -1022,7 +1022,12 @@ impl Context {
         // Subtract 1 to exclude the dummy frame at index 0.
         let recursion_depth = (self.vm.frames.len() - 1).saturating_add(self.vm.host_call_depth);
         if self.vm.runtime_limits.recursion_limit() <= recursion_depth {
-            return Err(RuntimeLimitError::Recursion.into());
+            // Local patch (PATCH.md): a catchable `RangeError`, as V8 and QuickJS throw, instead of
+            // the uncatchable `RuntimeLimitError::Recursion`. The limit still holds: a handler that
+            // recurses again hits it again.
+            return Err(JsNativeError::range()
+                .with_message("Maximum call stack size exceeded")
+                .into());
         }
         // Must throw if the stack size exceeds the defined maximum length.
         if self.vm.runtime_limits.stack_size_limit() <= self.vm.stack.stack.len() {

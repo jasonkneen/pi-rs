@@ -15,16 +15,26 @@
 //! - `transport.send(t, frame)`: queue a frame for the service (never blocks).
 //! - `transport.take(t)`: queued frames, oldest first.
 //! - `transport.wait(t, timeoutMs)`: block until a frame is queued (or the timeout), then take.
+//! - `transport.memoryCall(t, request)`: run a `memory.call` request now, on the JS thread; returns
+//!   its response frame (with `adopted`, the sequence a commit adopted).
 //! - `transport.close(t)`: end the input; `{"type":"transport.exit","code":0}` follows once the
 //!   service has drained.
 
-#[allow(dead_code, unused_imports, unused_variables, unused_mut, unreachable_code, clippy::all, clippy::pedantic)]
+#[allow(
+    dead_code,
+    unused_imports,
+    unused_variables,
+    unused_mut,
+    unreachable_code,
+    clippy::all,
+    clippy::pedantic
+)]
 #[path = "../../../pi-durable/examples/task_stock_bridge.rs"]
 mod stock;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use parking_lot::{Condvar, Mutex};
@@ -53,7 +63,9 @@ impl Queue {
         if self.pump_posted.swap(true, Ordering::AcqRel) {
             return;
         }
-        let Some((rt, pump)) = self.pump.lock().clone() else { return };
+        let Some((rt, pump)) = self.pump.lock().clone() else {
+            return;
+        };
         let queue = self.clone();
         // Posted directly: the emitting thread may be a tokio worker, and every worker may be
         // blocked on a synchronous callback that only this pump can deliver.
@@ -65,14 +77,22 @@ impl Queue {
             if let Some(f) = pi_jsrt::ctx::handle_value(ctx, &pump).and_then(|f| f.as_callable())
                 && let Err(e) = f.call(&boa_engine::JsValue::undefined(), &[], ctx)
             {
-                let text = e.into_opaque(ctx).map(|v| v.display().to_string()).unwrap_or_default();
+                let text = e
+                    .into_opaque(ctx)
+                    .map(|v| v.display().to_string())
+                    .unwrap_or_default();
                 eprintln!("pi-durable transport pump failed: {text}");
             }
         });
     }
 
     fn take(&self) -> HostValue {
-        let frames: Vec<HostValue> = self.frames.lock().drain(..).map(|f| HostValue::string(&f)).collect();
+        let frames: Vec<HostValue> = self
+            .frames
+            .lock()
+            .drain(..)
+            .map(|f| HostValue::string(&f))
+            .collect();
         HostValue::Array(frames)
     }
 }
@@ -80,7 +100,14 @@ impl Queue {
 /// One in-process service.
 struct Transport {
     queue: Arc<Queue>,
+    /// Frames for the reader thread; taken on close.
     input: Mutex<Option<std::sync::mpsc::Sender<String>>>,
+    /// The admission lane; taken when the reader ends.
+    lane: Mutex<Option<std::sync::mpsc::Sender<stock::Work>>>,
+    hub: Arc<stock::Hub>,
+    runtime: tokio::runtime::Handle,
+    /// Frames sent to the reader and not yet routed.
+    queued: AtomicUsize,
 }
 
 fn transport(args: &crate::host::Args) -> Result<Arc<Transport>, HostError> {
@@ -97,45 +124,97 @@ impl Dispatch for TransportDispatch {
                 pump_posted: AtomicBool::new(false),
                 pump: Mutex::new(Some((call.runtime().clone(), pump))),
             });
-            let sink = queue.clone();
             let runtime = call.runtime().tokio().clone();
+            let _entered = runtime.enter();
+            let output = queue.clone();
+            let hub = stock::new_hub(Box::new(move |line: &str| output.push(line.to_string())));
+            let (lane, lane_thread) = stock::spawn_lane(&hub, &runtime);
             let (input, lines) = std::sync::mpsc::channel::<String>();
+            let transport = Arc::new(Transport {
+                queue,
+                input: Mutex::new(Some(input)),
+                lane: Mutex::new(Some(lane.clone())),
+                hub,
+                runtime: runtime.clone(),
+                queued: AtomicUsize::new(0),
+            });
+            let reader = transport.clone();
             std::thread::Builder::new()
                 .name("pi-durable-transport".into())
                 .spawn(move || {
-                    let _entered = runtime.enter();
-                    let output = sink.clone();
-                    let hub = stock::new_hub(Box::new(move |line: &str| output.push(line.to_string())));
-                    let (send, lane) = stock::spawn_lane(&hub, &runtime);
+                    let _entered = reader.runtime.enter();
                     for line in lines {
                         match pi_json::strict::parse(&line) {
-                            Ok(value) => stock::receive(&hub, &runtime, &send, value),
+                            Ok(value) => stock::receive(&reader.hub, &reader.runtime, &lane, value),
                             Err(e) => {
-                                sink.push(format!(
+                                reader.queue.push(format!(
                                     "{{\"type\":\"transport.error\",\"message\":{}}}",
-                                    pi_json::strict::stringify(&pi_json::strict::Value::from(e.as_str()))
+                                    pi_json::strict::stringify(&pi_json::strict::Value::from(
+                                        e.as_str()
+                                    ))
                                 ));
                                 break;
                             }
                         }
+                        reader.queued.fetch_sub(1, Ordering::AcqRel);
                     }
-                    stock::close_input(&hub);
-                    drop(send);
-                    let _ = lane.join();
-                    sink.push("{\"type\":\"transport.exit\",\"code\":0}".to_string());
+                    stock::close_input(&reader.hub);
+                    drop(lane);
+                    reader.lane.lock().take();
+                    let _ = lane_thread.join();
+                    reader
+                        .queue
+                        .push("{\"type\":\"transport.exit\",\"code\":0}".to_string());
                 })
                 .map_err(|e| HostError::new(crate::ErrorClass::Error, e.to_string()))?;
-            Ok(HostValue::native(Transport { queue, input: Mutex::new(Some(input)) }))
+            Ok(HostValue::Native(crate::value::NativeRef(transport)))
         });
         m.sync("transport.send", |_, args| {
             let t = transport(&args)?;
             let frame = args.text(1)?;
-            match t.input.lock().as_ref() {
-                Some(input) if input.send(frame).is_ok() => Ok(HostValue::Undefined),
-                _ => Err(HostError::new(crate::ErrorClass::Error, "Native durable transport closed")),
+            // A callback reply only completes a waiter (or queues it on the lane): with nothing
+            // ahead of it on the reader, route it here and save the reader's wakeup.
+            if frame.starts_with("{\"type\":\"callback.result\"")
+                && t.queued.load(Ordering::Acquire) == 0
+            {
+                let lane = t.lane.lock().clone();
+                if let (Some(lane), Ok(value)) = (lane, pi_json::strict::parse(&frame)) {
+                    let _entered = t.runtime.enter();
+                    stock::receive(&t.hub, &t.runtime, &lane, value);
+                    return Ok(HostValue::Undefined);
+                }
             }
+            let input = t.input.lock();
+            let Some(input) = input.as_ref() else {
+                return Err(HostError::new(
+                    crate::ErrorClass::Error,
+                    "Native durable transport closed",
+                ));
+            };
+            t.queued.fetch_add(1, Ordering::AcqRel);
+            if input.send(frame).is_err() {
+                t.queued.fetch_sub(1, Ordering::AcqRel);
+                return Err(HostError::new(
+                    crate::ErrorClass::Error,
+                    "Native durable transport closed",
+                ));
+            }
+            Ok(HostValue::Undefined)
         });
-        m.sync("transport.take", |_, args| Ok(transport(&args)?.queue.take()));
+        // `memory.call` on the JS thread: one host call instead of a request frame, a reader and
+        // lane hop and a response pump. Native memory operations complete when called, so the
+        // result (a response-shaped frame with the adopted sequence) is ready at once.
+        m.sync("transport.memoryCall", |_, args| {
+            let t = transport(&args)?;
+            let request = pi_json::strict::parse(&args.text(1)?)
+                .map_err(|e| HostError::new(crate::ErrorClass::TypeError, e))?;
+            let _entered = t.runtime.enter();
+            let frame = t.hub.memory_call_now(&request);
+            Ok(HostValue::string(&pi_json::strict::stringify(&frame)))
+        });
+        m.sync("transport.take", |_, args| {
+            Ok(transport(&args)?.queue.take())
+        });
         m.sync("transport.wait", |_, args| {
             let t = transport(&args)?;
             let timeout = Duration::from_secs_f64(args.f64(1)?.max(0.0) / 1000.0);

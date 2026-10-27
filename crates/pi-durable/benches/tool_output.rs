@@ -7,7 +7,10 @@
 //! replay of the round's delta chain on reopen, and finish the run to measure the stored size after the round's base
 //! and reclamation. Throughput scenarios push 1 GiB (16 MiB in quick mode).
 mod support;
-use pi_chord::{delta::{Op, Seg}, output::{OutputLimits, Retain}};
+use pi_chord::{
+    delta::{Op, Seg},
+    output::{OutputLimits, Retain},
+};
 use pi_durable::harness::EnvironmentFactory;
 use pi_durable::storage::sqlite::{NativeSqliteStorageOptions, open_native_sqlite_storage};
 use pi_durable::tools::{BashToolOptions, create_bash_tool};
@@ -29,23 +32,52 @@ const LINE: &str = "The quick brown fox jumps over the lazy dog. Unique identifi
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Scenario {
-    Rate { backend: String, rate: String, retain: String, tools: usize, seconds: Option<u64> },
-    Firehose { backend: String, retain: String, repetitive: bool },
-    Cat { backend: String },
+    Rate {
+        backend: String,
+        rate: String,
+        retain: String,
+        tools: usize,
+        seconds: Option<u64>,
+    },
+    Firehose {
+        backend: String,
+        retain: String,
+        repetitive: bool,
+    },
+    Cat {
+        backend: String,
+    },
 }
 impl Scenario {
     fn backend(&self) -> &str {
         match self {
-            Scenario::Rate { backend, .. } | Scenario::Firehose { backend, .. } | Scenario::Cat { backend } => backend,
+            Scenario::Rate { backend, .. }
+            | Scenario::Firehose { backend, .. }
+            | Scenario::Cat { backend } => backend,
         }
     }
     fn label(&self) -> String {
         match self {
-            Scenario::Rate { rate, retain, tools, seconds, .. } => {
-                format!("{rate} {retain} x{tools}{}", seconds.map_or(String::new(), |s| format!(" {s}s")))
+            Scenario::Rate {
+                rate,
+                retain,
+                tools,
+                seconds,
+                ..
+            } => {
+                format!(
+                    "{rate} {retain} x{tools}{}",
+                    seconds.map_or(String::new(), |s| format!(" {s}s"))
+                )
             }
-            Scenario::Firehose { retain, repetitive, .. } => {
-                format!("api.output {} {retain}{}", total_label(), if *repetitive { " repetitive" } else { "" })
+            Scenario::Firehose {
+                retain, repetitive, ..
+            } => {
+                format!(
+                    "api.output {} {retain}{}",
+                    total_label(),
+                    if *repetitive { " repetitive" } else { "" }
+                )
             }
             Scenario::Cat { .. } => format!("bash cat {}", total_label()),
         }
@@ -61,7 +93,10 @@ fn rate_seconds() -> u64 {
     if quick() { 1 } else { 3 }
 }
 fn big_file() -> PathBuf {
-    std::env::temp_dir().join(format!("pi-durable-bench-{}.txt", total_label().replace(' ', "")))
+    std::env::temp_dir().join(format!(
+        "pi-durable-bench-{}.txt",
+        total_label().replace(' ', "")
+    ))
 }
 /// Output one tool writes per tick (lines, pause in ms).
 fn rate_of(rate: &str) -> (usize, u64) {
@@ -75,7 +110,9 @@ fn rate_of(rate: &str) -> (usize, u64) {
     }
 }
 fn lines(prefix: &str, first: usize, count: usize) -> String {
-    (first..first + count).map(|index| format!("{prefix} {index}: {LINE}\n")).collect()
+    (first..first + count)
+        .map(|index| format!("{prefix} {index}: {LINE}\n"))
+        .collect()
 }
 fn ensure_big_file() -> std::io::Result<()> {
     use std::io::Write;
@@ -102,18 +139,28 @@ fn ensure_big_file() -> std::io::Result<()> {
 async fn open_storage(backend: &str, path: &Path) -> Result<Arc<dyn Storage>> {
     Ok(match backend {
         "memory" => Arc::new(MemoryStorage::new()),
-        "sqlite" => Arc::new(open_native_sqlite_storage(path, NativeSqliteStorageOptions::default()).await?),
+        "sqlite" => {
+            Arc::new(open_native_sqlite_storage(path, NativeSqliteStorageOptions::default()).await?)
+        }
         _ => Arc::new(JsonlStorage::open_native(path, &ctx(), Default::default()).await?),
     })
 }
 fn footprint(backend: &str, path: &Path) -> usize {
-    if backend == "sqlite" { sqlite_size(path) } else { dir_size(path) }
+    if backend == "sqlite" {
+        sqlite_size(path)
+    } else {
+        dir_size(path)
+    }
 }
 fn peak_rss_mib() -> u64 {
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
     unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
     // macOS reports bytes, Linux kibibytes.
-    let bytes = if cfg!(target_os = "macos") { usage.ru_maxrss as u64 } else { usage.ru_maxrss as u64 * 1024 };
+    let bytes = if cfg!(target_os = "macos") {
+        usage.ru_maxrss as u64
+    } else {
+        usage.ru_maxrss as u64 * 1024
+    };
     bytes >> 20
 }
 fn round(value: f64) -> f64 {
@@ -125,73 +172,127 @@ static STOP: AtomicBool = AtomicBool::new(false);
 async fn run_scenario(scenario: Scenario) -> Result<serde_json::Value> {
     let directory = tempfile::tempdir().map_err(bench_err)?;
     let backend = scenario.backend().to_string();
-    let path = directory.path().join(if backend == "sqlite" { "session.sqlite" } else { "session" });
+    let path = directory.path().join(if backend == "sqlite" {
+        "session.sqlite"
+    } else {
+        "session"
+    });
     let (models, faux) = faux(fast());
     let registry = registry();
-    let tool_count = if let Scenario::Rate { tools, .. } = &scenario { *tools } else { 1 };
+    let tool_count = if let Scenario::Rate { tools, .. } = &scenario {
+        *tools
+    } else {
+        1
+    };
     let mut extension = Ext::new("bench");
     match &scenario {
-        Scenario::Cat { .. } => extension.tools.push(Arc::new(create_bash_tool(BashToolOptions::default()))),
+        Scenario::Cat { .. } => extension
+            .tools
+            .push(Arc::new(create_bash_tool(BashToolOptions::default()))),
         _ => {
             let (retain, rate, persistent_rate, rate_scenario, repetitive) = match &scenario {
-                Scenario::Rate { retain, rate, backend, .. } => (retain.clone(), rate.clone(), backend != "memory", true, false),
-                Scenario::Firehose { retain, repetitive, .. } => (retain.clone(), "high".to_string(), false, false, *repetitive),
+                Scenario::Rate {
+                    retain,
+                    rate,
+                    backend,
+                    ..
+                } => (
+                    retain.clone(),
+                    rate.clone(),
+                    backend != "memory",
+                    true,
+                    false,
+                ),
+                Scenario::Firehose {
+                    retain, repetitive, ..
+                } => (
+                    retain.clone(),
+                    "high".to_string(),
+                    false,
+                    false,
+                    *repetitive,
+                ),
                 Scenario::Cat { .. } => unreachable!(),
             };
-            let mut emit = tool("emit", "", r#"{"type":"object","properties":{}}"#, move |_, api, context| {
-                let rate = rate.clone();
-                Box::pin(async move {
-                    let (per_tick, pause_ms) = rate_of(&rate);
-                    let mut counter = 0usize;
-                    let mut written = 0u64;
-                    // The firehose reuses one prebuilt chunk so it measures the Harness, not string building.
-                    let prebuilt = (!rate_scenario).then(|| lines(&api.call_id.to_string(), 0, per_tick));
-                    // Repetitive: identical lines with one numbered line per chunk, so the tail window keeps sliding.
-                    let repeated = "y\n".repeat(32 * 1024 - 8);
-                    while !STOP.load(Ordering::SeqCst) && (rate_scenario || written < big_size()) {
-                        let chunk = if repetitive {
-                            format!("{repeated}#{counter}\n")
-                        } else {
-                            prebuilt.clone().unwrap_or_else(|| lines(&api.call_id.to_string(), counter, per_tick))
-                        };
-                        counter += per_tick;
-                        written += chunk.len() as u64;
-                        api.output(chunk, None)?;
-                        if pause_ms == 0 {
-                            tokio::task::yield_now().await;
-                        } else {
-                            tokio::time::sleep(std::time::Duration::from_millis(pause_ms)).await;
+            let mut emit = tool(
+                "emit",
+                "",
+                r#"{"type":"object","properties":{}}"#,
+                move |_, api, context| {
+                    let rate = rate.clone();
+                    Box::pin(async move {
+                        let (per_tick, pause_ms) = rate_of(&rate);
+                        let mut counter = 0usize;
+                        let mut written = 0u64;
+                        // The firehose reuses one prebuilt chunk so it measures the Harness, not string building.
+                        let prebuilt =
+                            (!rate_scenario).then(|| lines(&api.call_id.to_string(), 0, per_tick));
+                        // Repetitive: identical lines with one numbered line per chunk, so the tail window keeps sliding.
+                        let repeated = "y\n".repeat(32 * 1024 - 8);
+                        while !STOP.load(Ordering::SeqCst)
+                            && (rate_scenario || written < big_size())
+                        {
+                            let chunk = if repetitive {
+                                format!("{repeated}#{counter}\n")
+                            } else {
+                                prebuilt.clone().unwrap_or_else(|| {
+                                    lines(&api.call_id.to_string(), counter, per_tick)
+                                })
+                            };
+                            counter += per_tick;
+                            written += chunk.len() as u64;
+                            api.output(chunk, None)?;
+                            if pause_ms == 0 {
+                                tokio::task::yield_now().await;
+                            } else {
+                                tokio::time::sleep(std::time::Duration::from_millis(pause_ms))
+                                    .await;
+                            }
                         }
-                    }
-                    // A persistent rate scenario stays in flight until close, so reopen replays the round.
-                    if rate_scenario && persistent_rate {
-                        if let Some(signal) = context.abort_signal() {
-                            signal.cancelled().await;
+                        // A persistent rate scenario stays in flight until close, so reopen replays the round.
+                        if rate_scenario && persistent_rate {
+                            if let Some(signal) = context.abort_signal() {
+                                signal.cancelled().await;
+                            }
+                            return Err(bench_err("aborted"));
                         }
-                        return Err(bench_err("aborted"));
-                    }
-                    Ok(ToolExecutionResult::default())
-                })
-            });
+                        Ok(ToolExecutionResult::default())
+                    })
+                },
+            );
             emit.output_limits = OutputLimits {
                 max_bytes: 50 * 1024,
                 max_lines: 2000,
-                retain: if retain == "tail" { Retain::Tail } else { Retain::Head },
+                retain: if retain == "tail" {
+                    Retain::Tail
+                } else {
+                    Retain::Head
+                },
             };
             extension.tools.push(Arc::new(emit));
         }
     }
     install(&registry, extension);
     let calls: Vec<_> = if matches!(scenario, Scenario::Cat { .. }) {
-        vec![("bash", json!({"command": format!("cat {}", big_file().display())}), "c0".to_string())]
+        vec![(
+            "bash",
+            json!({"command": format!("cat {}", big_file().display())}),
+            "c0".to_string(),
+        )]
     } else {
-        (0..tool_count).map(|index| ("emit", json!({}), format!("c{index}"))).collect()
+        (0..tool_count)
+            .map(|index| ("emit", json!({}), format!("c{index}")))
+            .collect()
     };
     let message = pi_ai::providers::faux::faux_assistant_message(
         calls
             .iter()
             .map(|(name, args, id)| {
-                pi_ai::providers::faux::faux_tool_call(*name, args.as_object().cloned().unwrap_or_default(), Some(id))
+                pi_ai::providers::faux::faux_tool_call(
+                    *name,
+                    args.as_object().cloned().unwrap_or_default(),
+                    Some(id),
+                )
             })
             .collect(),
         pi_ai::providers::faux::FauxMessageOptions {
@@ -205,7 +306,10 @@ async fn run_scenario(scenario: Scenario) -> Result<serde_json::Value> {
     let env: EnvironmentFactory = Arc::new(move |_, _| {
         let env_dir = env_dir.clone();
         Box::pin(async move {
-            Ok(Some(Arc::new(pi_durable::env::NativeExecutionEnv::new(&env_dir).map_err(bench_err)?) as Arc<dyn pi_durable::env::ExecutionEnv>))
+            Ok(Some(
+                Arc::new(pi_durable::env::NativeExecutionEnv::new(&env_dir).map_err(bench_err)?)
+                    as Arc<dyn pi_durable::env::ExecutionEnv>,
+            ))
         })
     });
     let context = ctx();
@@ -221,15 +325,26 @@ async fn run_scenario(scenario: Scenario) -> Result<serde_json::Value> {
     let live_op_bytes = Arc::new(AtomicU64::new(0));
     let output_sets = Arc::new(AtomicU64::new(0));
     let observe = |target: &Harness| -> Result<Subscription> {
-        let (commits, bytes, sets) = (live_commits.clone(), live_op_bytes.clone(), output_sets.clone());
+        let (commits, bytes, sets) = (
+            live_commits.clone(),
+            live_op_bytes.clone(),
+            output_sets.clone(),
+        );
         target.subscribe_commits(move |publication, _| {
             for change in &publication.changes {
-                let CommitChange::Document(DocumentCommitChange::Document { record, ops, .. }) = change else { continue };
+                let CommitChange::Document(DocumentCommitChange::Document { record, ops, .. }) =
+                    change
+                else {
+                    continue;
+                };
                 if !record.create.kind.equals_str("pi.live") {
                     continue;
                 }
                 commits.fetch_add(1, Ordering::SeqCst);
-                bytes.fetch_add(serde_json::to_string(ops.as_ref()).map_or(0, |text| text.len()) as u64, Ordering::SeqCst);
+                bytes.fetch_add(
+                    serde_json::to_string(ops.as_ref()).map_or(0, |text| text.len()) as u64,
+                    Ordering::SeqCst,
+                );
                 for op in ops.iter() {
                     if let Op::Set(path, _) = op
                         && matches!(path.last(), Some(Seg::Key(key)) if key.equals_str("output"))
@@ -247,7 +362,10 @@ async fn run_scenario(scenario: Scenario) -> Result<serde_json::Value> {
     let mut mid_round = None;
     let mut replay_ms = None;
     if let Scenario::Rate { seconds, .. } = &scenario {
-        tokio::time::sleep(std::time::Duration::from_secs(seconds.unwrap_or_else(rate_seconds))).await;
+        tokio::time::sleep(std::time::Duration::from_secs(
+            seconds.unwrap_or_else(rate_seconds),
+        ))
+        .await;
         STOP.store(true, Ordering::SeqCst);
         if backend != "memory" {
             // Let the last progress commit land, then close mid-round and time replay on reopen.
@@ -280,7 +398,12 @@ async fn run_scenario(scenario: Scenario) -> Result<serde_json::Value> {
     harness.close(&context).await?;
     let mut latencies = tally.latencies.lock().clone();
     latencies.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let at = |q: f64| latencies.get((latencies.len() as f64 * q) as usize).copied().unwrap_or(0.0);
+    let at = |q: f64| {
+        latencies
+            .get((latencies.len() as f64 * q) as usize)
+            .copied()
+            .unwrap_or(0.0)
+    };
     Ok(json!({
         "ms": ms,
         "liveCommits": live_commits.load(Ordering::SeqCst),
@@ -308,15 +431,29 @@ async fn main() -> Result<()> {
         for rate in ["low", "normal", "high"] {
             for retain in ["head", "tail"] {
                 for tools in if quick() { vec![1] } else { vec![1, 4] } {
-                    scenarios.push(Scenario::Rate { backend: backend.into(), rate: rate.into(), retain: retain.into(), tools, seconds: None });
+                    scenarios.push(Scenario::Rate {
+                        backend: backend.into(),
+                        rate: rate.into(),
+                        retain: retain.into(),
+                        tools,
+                        seconds: None,
+                    });
                 }
             }
         }
         for retain in ["head", "tail"] {
-            scenarios.push(Scenario::Firehose { backend: backend.into(), retain: retain.into(), repetitive: false });
+            scenarios.push(Scenario::Firehose {
+                backend: backend.into(),
+                retain: retain.into(),
+                repetitive: false,
+            });
         }
         // Identical lines: how often Chord's bounded overlap search falls back to writing the whole tail window.
-        scenarios.push(Scenario::Firehose { backend: backend.into(), retain: "tail".into(), repetitive: true });
+        scenarios.push(Scenario::Firehose {
+            backend: backend.into(),
+            retain: "tail".into(),
+            repetitive: true,
+        });
         // One long round: the delta chain a chatty tail tool builds before the round's base.
         if backend != "memory" {
             scenarios.push(Scenario::Rate {
@@ -327,7 +464,9 @@ async fn main() -> Result<()> {
                 seconds: Some(if quick() { 3 } else { 30 }),
             });
         }
-        scenarios.push(Scenario::Cat { backend: backend.into() });
+        scenarios.push(Scenario::Cat {
+            backend: backend.into(),
+        });
     }
     ensure_big_file().map_err(bench_err)?;
     let exe = std::env::current_exe().map_err(bench_err)?;

@@ -33,17 +33,23 @@ static WORK: LazyLock<WorkTask> = LazyLock::new(|| {
         phases: indexmap::IndexMap::from_iter([(
             "work".into(),
             Arc::new(
-                |_: RunningTask<(), WorkState, ()>, runtime: TaskRuntime<(), WorkState, (), ()>, context| {
+                |_: RunningTask<(), WorkState, ()>,
+                 runtime: TaskRuntime<(), WorkState, (), ()>,
+                 context| {
                     Box::pin(async move {
                         let conversation = runtime.conversation_id();
                         runtime
                             .commit(
                                 move |tx, _| async move {
                                     tx.doc(&USAGE_DOC, conversation).await?.update(|usage| {
-                                        usage.tools.insert("bench".into(), object(r#"{"input":1}"#));
+                                        usage
+                                            .tools
+                                            .insert("bench".into(), object(r#"{"input":1}"#));
                                         Ok(())
                                     })?;
-                                    Ok(Some(NextTaskState::Terminal { outcome: TaskOutcome::Completed { result: () } }))
+                                    Ok(Some(NextTaskState::Terminal {
+                                        outcome: TaskOutcome::Completed { result: () },
+                                    }))
                                 },
                                 &context,
                             )
@@ -56,7 +62,14 @@ static WORK: LazyLock<WorkTask> = LazyLock::new(|| {
             Box::pin(async move {
                 runtime
                     .commit(
-                        |_, _| async { Ok(Some(NextTaskState::Terminal { outcome: TaskOutcome::Aborted { reason: None, result: None } })) },
+                        |_, _| async {
+                            Ok(Some(NextTaskState::Terminal {
+                                outcome: TaskOutcome::Aborted {
+                                    reason: None,
+                                    result: None,
+                                },
+                            }))
+                        },
                         &context,
                     )
                     .await
@@ -77,16 +90,27 @@ struct Outcome {
 async fn cycle(harness: &Harness) -> Result<ConversationId> {
     let context = ctx();
     let conversation = harness
-        .create_conversation(ConversationCreateOptions::new(ConversationOwnership::Ownerless), &context)
+        .create_conversation(
+            ConversationCreateOptions::new(ConversationOwnership::Ownerless),
+            &context,
+        )
         .await?;
     let task = conversation
         .commit(
-            |tx| async move { tx.create_task(&WORK, (), TaskOptions::new(TaskOwnership::Conversation)).await },
+            |tx| async move {
+                tx.create_task(&WORK, (), TaskOptions::new(TaskOwnership::Conversation))
+                    .await
+            },
             &context,
         )
         .await?;
     let settled = harness.wait_for_task(task.untyped(), &context).await?;
-    if !matches!(settled.state, TaskState::Terminal { outcome: TaskOutcome::Completed { .. } }) {
+    if !matches!(
+        settled.state,
+        TaskState::Terminal {
+            outcome: TaskOutcome::Completed { .. }
+        }
+    ) {
         return Err(bench_err("the work task did not complete"));
     }
     Ok(conversation.id)
@@ -94,7 +118,11 @@ async fn cycle(harness: &Harness) -> Result<ConversationId> {
 
 async fn run(conversations: usize, retention_ms: f64) -> Result<Outcome> {
     let directory = tempfile::tempdir().map_err(bench_err)?;
-    let storage = open_native_sqlite_storage(directory.path().join("session.sqlite"), NativeSqliteStorageOptions::default()).await?;
+    let storage = open_native_sqlite_storage(
+        directory.path().join("session.sqlite"),
+        NativeSqliteStorageOptions::default(),
+    )
+    .await?;
     let registry = registry();
     let mut extension = Ext::new("bench");
     extension.tasks.push(WORK.erased());
@@ -133,7 +161,12 @@ async fn run(conversations: usize, retention_ms: f64) -> Result<Outcome> {
     }
     let read_us = read_started.elapsed().as_micros() / 100;
     harness.close(&context).await?;
-    Ok(Outcome { ms, heap, cached, read_us })
+    Ok(Outcome {
+        ms,
+        heap,
+        cached,
+        read_us,
+    })
 }
 async fn pause(ms: u64) {
     tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
@@ -141,17 +174,33 @@ async fn pause(ms: u64) {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    println!("conversations | retention   | ms     | cached docs | retained bytes        | old-doc read");
+    println!(
+        "conversations | retention   | ms     | cached docs | retained bytes        | old-doc read"
+    );
     for n in sizes(&[1000, 5000], &[100]) {
-        for (label, retention) in [("infinite", f64::INFINITY), ("10 min", 600_000.0), ("50 ms", 50.0), ("0", 0.0)] {
-            let Outcome { ms, heap, cached, read_us } = run(n, retention).await?;
+        for (label, retention) in [
+            ("infinite", f64::INFINITY),
+            ("10 min", 600_000.0),
+            ("50 ms", 50.0),
+            ("0", 0.0),
+        ] {
+            let Outcome {
+                ms,
+                heap,
+                cached,
+                read_us,
+            } = run(n, retention).await?;
             println!(
                 "{:<13} | {:<11} | {:<6} | {:<11} | {:<21} | {read_us} us",
                 n,
                 label,
                 ms,
                 cached,
-                format!("{:.1} MiB, {} B/conv", heap as f64 / 1024.0 / 1024.0, heap / n as isize)
+                format!(
+                    "{:.1} MiB, {} B/conv",
+                    heap as f64 / 1024.0 / 1024.0,
+                    heap / n as isize
+                )
             );
         }
     }

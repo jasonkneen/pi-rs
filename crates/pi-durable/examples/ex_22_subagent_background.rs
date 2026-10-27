@@ -40,7 +40,9 @@ static SUBAGENTS: LazyLock<LatestConversationDocToken<SubagentsState>> = LazyLoc
     define_doc(DocDefinition::new(
         "app.subagents",
         1,
-        LatestConversationScope { fork: LatestFork::Initial },
+        LatestConversationScope {
+            fork: LatestFork::Initial,
+        },
         || Ok(SubagentsState::default()),
         |_, _, _| false,
     ))
@@ -65,18 +67,35 @@ static ANCHOR: LazyLock<AnchorTask> = LazyLock::new(|| {
         initial: Arc::new(|_| Ok(AnchorState::Done)),
         phases: indexmap::IndexMap::from_iter([(
             "done".into(),
-            Arc::new(|_: RunningTask<(), AnchorState, ()>, runtime: TaskRuntime<(), AnchorState, (), ()>, context| {
-                Box::pin(async move {
-                    runtime
-                        .commit(|_, _| async { Ok(terminal(TaskOutcome::Completed { result: () })) }, &context)
-                        .await
-                }) as storage::StorageFuture<()>
-            }) as PhaseHandler<_, _, _>,
+            Arc::new(
+                |_: RunningTask<(), AnchorState, ()>,
+                 runtime: TaskRuntime<(), AnchorState, (), ()>,
+                 context| {
+                    Box::pin(async move {
+                        runtime
+                            .commit(
+                                |_, _| async {
+                                    Ok(terminal(TaskOutcome::Completed { result: () }))
+                                },
+                                &context,
+                            )
+                            .await
+                    }) as storage::StorageFuture<()>
+                },
+            ) as PhaseHandler<_, _, _>,
         )]),
         abort: Arc::new(|_, runtime, context| {
             Box::pin(async move {
                 runtime
-                    .commit(|_, _| async { Ok(terminal(TaskOutcome::Aborted { reason: None, result: None })) }, &context)
+                    .commit(
+                        |_, _| async {
+                            Ok(terminal(TaskOutcome::Aborted {
+                                reason: None,
+                                result: None,
+                            }))
+                        },
+                        &context,
+                    )
                     .await
             })
         }),
@@ -118,23 +137,36 @@ static REPORTER: LazyLock<ReporterTask> = LazyLock::new(|| {
             (
                 // Send the message, wait for its answer, and decide what to report.
                 "deliver".into(),
-                Arc::new(|reporter: ReporterRunning, runtime: ReporterRuntime, context| {
-                    Box::pin(async move {
-                        let input = reporter.record().info.input.clone();
-                        // While the subagent is busy, a steer reaches it at its next step and a follow-up after
-                        // its current answer.
-                        let subagent = runtime
-                            .conversation(input.conversation_id, &context)
-                            .await?
-                            .ok_or_else(|| Error::message("The subagent conversation is missing"))?;
-                        let mut request = InputSubmissionDraft::new(input.message.as_str().into());
-                        request.when_busy = Some(if input.follow_up { WhenBusy::FollowUp } else { WhenBusy::Steer });
-                        request.request_id = Some(format!("subagent:{}", reporter.record().id()).into());
-                        let settled = subagent.submit(request, &context).await?.wait(&context).await?;
-                        let conversation = runtime.conversation_id();
-                        // One commit decides the report and records the answer as delivered, so a restart does
-                        // not decide again.
-                        runtime
+                Arc::new(
+                    |reporter: ReporterRunning, runtime: ReporterRuntime, context| {
+                        Box::pin(async move {
+                            let input = reporter.record().info.input.clone();
+                            // While the subagent is busy, a steer reaches it at its next step and a follow-up after
+                            // its current answer.
+                            let subagent = runtime
+                                .conversation(input.conversation_id, &context)
+                                .await?
+                                .ok_or_else(|| {
+                                    Error::message("The subagent conversation is missing")
+                                })?;
+                            let mut request =
+                                InputSubmissionDraft::new(input.message.as_str().into());
+                            request.when_busy = Some(if input.follow_up {
+                                WhenBusy::FollowUp
+                            } else {
+                                WhenBusy::Steer
+                            });
+                            request.request_id =
+                                Some(format!("subagent:{}", reporter.record().id()).into());
+                            let settled = subagent
+                                .submit(request, &context)
+                                .await?
+                                .wait(&context)
+                                .await?;
+                            let conversation = runtime.conversation_id();
+                            // One commit decides the report and records the answer as delivered, so a restart does
+                            // not decide again.
+                            runtime
                             .commit(
                                 move |tx, _| async move {
                                     let next = |report: Option<String>| {
@@ -181,41 +213,61 @@ static REPORTER: LazyLock<ReporterTask> = LazyLock::new(|| {
                                 &context,
                             )
                             .await
-                    }) as storage::StorageFuture<()>
-                }) as PhaseHandler<_, _, _>,
+                        }) as storage::StorageFuture<()>
+                    },
+                ) as PhaseHandler<_, _, _>,
             ),
             (
                 // Post the report as a follow-up input: it starts a turn when the main agent is idle, or waits
                 // for its current answer. If the user presses Esc while it waits in the main agent's queue, it is
                 // dropped with the other input; a report that arrives after Esc starts a new turn.
                 "report".into(),
-                Arc::new(|reporter: ReporterRunning, runtime: ReporterRuntime, context| {
-                    Box::pin(async move {
-                        let report = match reporter.checkpoint() {
-                            ReporterState::Report { report } => report.clone(),
-                            ReporterState::Deliver => None,
-                        };
-                        if let Some(report) = report {
-                            let main = runtime
-                                .conversation(runtime.conversation_id(), &context)
-                                .await?
-                                .ok_or_else(|| Error::message("The main conversation is missing"))?;
-                            let mut input = InputSubmissionDraft::new(report.as_str().into());
-                            input.when_busy = Some(WhenBusy::FollowUp);
-                            input.request_id = Some(format!("subagent-report:{}", reporter.record().id()).into());
-                            main.submit(input, &context).await?;
-                        }
-                        runtime
-                            .commit(|_, _| async { Ok(terminal(TaskOutcome::Completed { result: () })) }, &context)
-                            .await
-                    }) as storage::StorageFuture<()>
-                }) as PhaseHandler<_, _, _>,
+                Arc::new(
+                    |reporter: ReporterRunning, runtime: ReporterRuntime, context| {
+                        Box::pin(async move {
+                            let report = match reporter.checkpoint() {
+                                ReporterState::Report { report } => report.clone(),
+                                ReporterState::Deliver => None,
+                            };
+                            if let Some(report) = report {
+                                let main = runtime
+                                    .conversation(runtime.conversation_id(), &context)
+                                    .await?
+                                    .ok_or_else(|| {
+                                        Error::message("The main conversation is missing")
+                                    })?;
+                                let mut input = InputSubmissionDraft::new(report.as_str().into());
+                                input.when_busy = Some(WhenBusy::FollowUp);
+                                input.request_id = Some(
+                                    format!("subagent-report:{}", reporter.record().id()).into(),
+                                );
+                                main.submit(input, &context).await?;
+                            }
+                            runtime
+                                .commit(
+                                    |_, _| async {
+                                        Ok(terminal(TaskOutcome::Completed { result: () }))
+                                    },
+                                    &context,
+                                )
+                                .await
+                        }) as storage::StorageFuture<()>
+                    },
+                ) as PhaseHandler<_, _, _>,
             ),
         ]),
         abort: Arc::new(|_, runtime, context| {
             Box::pin(async move {
                 runtime
-                    .commit(|_, _| async { Ok(terminal(TaskOutcome::Aborted { reason: None, result: None })) }, &context)
+                    .commit(
+                        |_, _| async {
+                            Ok(terminal(TaskOutcome::Aborted {
+                                reason: None,
+                                result: None,
+                            }))
+                        },
+                        &context,
+                    )
                     .await
             })
         }),
@@ -245,7 +297,10 @@ fn subagent_tool() -> NativeTool {
                     let mut result = text_result(text);
                     // A UI can attach to the subagent's conversation through the call's details.
                     if let (Some(conversation), Some(name)) = (conversation, &name) {
-                        result.details = Some(from_sj(json!({"name": name, "conversationId": conversation.get()})).into());
+                        result.details = Some(
+                            from_sj(json!({"name": name, "conversationId": conversation.get()}))
+                                .into(),
+                        );
                     }
                     Ok::<_, Error>(result)
                 };
@@ -263,7 +318,9 @@ fn subagent_tool() -> NativeTool {
                     };
                     let mut lines = Vec::new();
                     for each in names {
-                        let Some(found) = registry.agents.get(&each) else { continue };
+                        let Some(found) = registry.agents.get(&each) else {
+                            continue;
+                        };
                         // A conversation is busy while it has a run: from an input until its final answer.
                         let busy = api
                             .snapshot(&LIVE_DOC, found.conversation_id, &context)
@@ -271,7 +328,14 @@ fn subagent_tool() -> NativeTool {
                             .is_some_and(|live| live.run.is_some());
                         lines.push(format!("{each}: {}", if busy { "working" } else { "idle" }));
                     }
-                    return reply(&if lines.is_empty() { "No subagents.".into() } else { lines.join("\n") }, None);
+                    return reply(
+                        &if lines.is_empty() {
+                            "No subagents.".into()
+                        } else {
+                            lines.join("\n")
+                        },
+                        None,
+                    );
                 }
                 let Some(name) = name.clone() else {
                     return reply(&format!("{action} needs a name."), None);
@@ -396,7 +460,12 @@ fn route() -> FauxResponseStep {
             // System messages carry prompt changes; the request is about the message before them.
             let last = transcript["messages"]
                 .as_array()
-                .and_then(|messages| messages.iter().rev().find(|message| message["role"] != "system"))
+                .and_then(|messages| {
+                    messages
+                        .iter()
+                        .rev()
+                        .find(|message| message["role"] != "system")
+                })
                 .cloned()
                 .unwrap_or(Value::Null);
             let text = content_text(&last["content"]);
@@ -406,13 +475,19 @@ fn route() -> FauxResponseStep {
             }
             // The main agent.
             if text.contains("Start a subagent") {
-                return tool_call(json!({"action": "spawn", "name": "reader", "message": "Summarize the plot of Moby Dick."}));
+                return tool_call(
+                    json!({"action": "spawn", "name": "reader", "message": "Summarize the plot of Moby Dick."}),
+                );
             }
             if text.contains("whale's name") {
-                return tool_call(json!({"action": "send", "name": "reader", "message": "What is the whale called?"}));
+                return tool_call(
+                    json!({"action": "send", "name": "reader", "message": "What is the whale called?"}),
+                );
             }
             if text.contains("every chapter") {
-                return tool_call(json!({"action": "send", "name": "reader", "message": "Now go through all chapters in detail."}));
+                return tool_call(
+                    json!({"action": "send", "name": "reader", "message": "Now go through all chapters in detail."}),
+                );
             }
             if text.contains("Stop reader") {
                 return tool_call(json!({"action": "stop", "name": "reader"}));
@@ -430,7 +505,9 @@ fn route() -> FauxResponseStep {
             if text.contains("whale called") {
                 return say("Moby Dick.");
             }
-            let chapters = (1..=135).map(|n| format!("Chapter {n}: more whaling.")).collect::<Vec<_>>();
+            let chapters = (1..=135)
+                .map(|n| format!("Chapter {n}: more whaling."))
+                .collect::<Vec<_>>();
             say(&chapters.join("\n"))
         })
     }))
@@ -439,7 +516,12 @@ fn route() -> FauxResponseStep {
 type Lines = Arc<Mutex<Vec<String>>>;
 
 /// Print the main conversation's messages as they are committed. Subagents work in their own conversations.
-async fn follow(harness: &Harness, id: ConversationId, lines: Lines, streams: &mut Vec<AgentEventStream>) -> Result<()> {
+async fn follow(
+    harness: &Harness,
+    id: ConversationId,
+    lines: Lines,
+    streams: &mut Vec<AgentEventStream>,
+) -> Result<()> {
     let stream = harness.watch_events(id, &ctx()).await?;
     stream.start(move |events, _| {
         let lines = lines.clone();
@@ -458,8 +540,14 @@ async fn follow(harness: &Harness, id: ConversationId, lines: Lines, streams: &m
                         let line = match text.strip_prefix("[subagent ") {
                             Some(rest) => {
                                 let (name, tail) = rest.split_once(' ').unwrap_or((rest, ""));
-                                let body = tail.split_once(']').map_or(tail, |(_, body)| body.trim_start());
-                                let body = if body.is_empty() { tail.trim_end_matches(']') } else { body };
+                                let body = tail
+                                    .split_once(']')
+                                    .map_or(tail, |(_, body)| body.trim_start());
+                                let body = if body.is_empty() {
+                                    tail.trim_end_matches(']')
+                                } else {
+                                    body
+                                };
                                 format!("> {name}: {body}")
                             }
                             None => format!("> {text}"),
@@ -473,12 +561,18 @@ async fn follow(harness: &Harness, id: ConversationId, lines: Lines, streams: &m
                                 continue;
                             }
                             let args = &part["arguments"];
-                            let sent = args["message"].as_str().map(|m| format!(" {m:?}")).unwrap_or_default();
+                            let sent = args["message"]
+                                .as_str()
+                                .map(|m| format!(" {m:?}"))
+                                .unwrap_or_default();
                             let line = format!(
                                 "  {} {}{}{sent}",
                                 part["name"].as_str().unwrap_or(""),
                                 args["action"].as_str().unwrap_or(""),
-                                args["name"].as_str().map(|n| format!(" {n}")).unwrap_or_default(),
+                                args["name"]
+                                    .as_str()
+                                    .map(|n| format!(" {n}"))
+                                    .unwrap_or_default(),
                             );
                             println!("{line}");
                             lines.lock().push(line);
@@ -504,10 +598,21 @@ async fn follow(harness: &Harness, id: ConversationId, lines: Lines, streams: &m
     Ok(())
 }
 
-async fn open(registry: &Reg, path: &std::path::Path, models: pi_ai::models::Models) -> Result<(Harness, Conversation)> {
+async fn open(
+    registry: &Reg,
+    path: &std::path::Path,
+    models: pi_ai::models::Models,
+) -> Result<(Harness, Conversation)> {
     let storage = open_native_sqlite_storage(path, NativeSqliteStorageOptions::default()).await?;
-    let harness = Harness::open(Arc::new(storage), HarnessOptions::new(registry.clone(), models), &ctx()).await?;
-    let root = harness.root(root_options("faux-1", json!({})), &ctx()).await?;
+    let harness = Harness::open(
+        Arc::new(storage),
+        HarnessOptions::new(registry.clone(), models),
+        &ctx(),
+    )
+    .await?;
+    let root = harness
+        .root(root_options("faux-1", json!({})), &ctx())
+        .await?;
     Ok((harness, root))
 }
 
@@ -534,7 +639,10 @@ async fn main() -> Result<()> {
 
     // Say something to the main agent and wait for its answer.
     let say = |root: Conversation, text: &'static str| async move {
-        root.submit(SubmissionDraft::input(text), &ctx()).await?.wait(&ctx()).await?;
+        root.submit(SubmissionDraft::input(text), &ctx())
+            .await?
+            .wait(&ctx())
+            .await?;
         Ok::<_, Error>(())
     };
     // Wait until every message to a subagent was answered and reported, and the main agent has reacted.
@@ -556,8 +664,12 @@ async fn main() -> Result<()> {
     // Poll `check` for up to 10 seconds.
     let working = |harness: Harness, root: Conversation, name: &'static str| async move {
         let ctx = ctx();
-        let Some(state) = harness.snapshot(&SUBAGENTS, root.id, &ctx).await? else { return Ok::<_, Error>(false) };
-        let Some(agent) = state.agents.get(name) else { return Ok(false) };
+        let Some(state) = harness.snapshot(&SUBAGENTS, root.id, &ctx).await? else {
+            return Ok::<_, Error>(false);
+        };
+        let Some(agent) = state.agents.get(name) else {
+            return Ok(false);
+        };
         Ok(harness
             .snapshot(&LIVE_DOC, agent.conversation_id, &ctx)
             .await?
@@ -565,16 +677,33 @@ async fn main() -> Result<()> {
     };
 
     // The main agent answers at once; the subagent's answer is reported back when it arrives.
-    say(root.clone(), "Start a subagent named reader that summarizes Moby Dick.").await?;
+    say(
+        root.clone(),
+        "Start a subagent named reader that summarizes Moby Dick.",
+    )
+    .await?;
     settle(harness.clone(), root.clone()).await?;
     let snapshot = lines.lock().clone();
-    check(snapshot.iter().any(|l| l.starts_with("  subagent spawn reader")), "the main agent spawned the subagent")?;
-    check(snapshot.iter().any(|l| l == "  → Started reader."), "the tool reported the start")?;
     check(
-        snapshot.iter().any(|l| l == "> reader: A whale, a captain, an obsession."),
+        snapshot
+            .iter()
+            .any(|l| l.starts_with("  subagent spawn reader")),
+        "the main agent spawned the subagent",
+    )?;
+    check(
+        snapshot.iter().any(|l| l == "  → Started reader."),
+        "the tool reported the start",
+    )?;
+    check(
+        snapshot
+            .iter()
+            .any(|l| l == "> reader: A whale, a captain, an obsession."),
         "the subagent's answer was reported back",
     )?;
-    check(snapshot.iter().any(|l| l == "Noted."), "the main agent reacted to the report")?;
+    check(
+        snapshot.iter().any(|l| l == "Noted."),
+        "the main agent reacted to the report",
+    )?;
 
     // A long request, stopped while the subagent is still answering.
     say(root.clone(), "Ask reader to summarize every chapter.").await?;
@@ -584,17 +713,29 @@ async fn main() -> Result<()> {
         }
         pause(10).await;
     }
-    check(working(harness.clone(), root.clone(), "reader").await?, "the subagent is working on the long request")?;
+    check(
+        working(harness.clone(), root.clone(), "reader").await?,
+        "the subagent is working on the long request",
+    )?;
     say(root.clone(), "Stop reader.").await?;
     settle(harness.clone(), root.clone()).await?;
     let snapshot = lines.lock().clone();
-    check(snapshot.iter().any(|l| l == "  → Stopped reader."), "the subagent was stopped")?;
-    check(!snapshot.iter().any(|l| l.contains("Chapter 1:")), "a stopped answer is not reported")?;
+    check(
+        snapshot.iter().any(|l| l == "  → Stopped reader."),
+        "the subagent was stopped",
+    )?;
+    check(
+        !snapshot.iter().any(|l| l.contains("Chapter 1:")),
+        "a stopped answer is not reported",
+    )?;
 
     say(root.clone(), "What are my subagents doing?").await?;
     settle(harness.clone(), root.clone()).await?;
     let snapshot = lines.lock().clone();
-    check(snapshot.iter().any(|l| l == "  → reader: idle"), "the stopped subagent is idle and still usable")?;
+    check(
+        snapshot.iter().any(|l| l == "  → reader: idle"),
+        "the stopped subagent is idle and still usable",
+    )?;
 
     // The process stops while the subagent works on a message; after the restart its answer still arrives.
     let reporters = |harness: Harness, root: Conversation| async move {
@@ -606,14 +747,21 @@ async fn main() -> Result<()> {
         )
     };
     let before = reporters(harness.clone(), root.clone()).await?;
-    root.submit(SubmissionDraft::input("Ask reader for the whale's name."), &context).await?;
+    root.submit(
+        SubmissionDraft::input("Ask reader for the whale's name."),
+        &context,
+    )
+    .await?;
     for _ in 0..1000 {
         if reporters(harness.clone(), root.clone()).await? > before {
             break;
         }
         pause(10).await;
     }
-    check(reporters(harness.clone(), root.clone()).await? > before, "a reporter was started for the message")?;
+    check(
+        reporters(harness.clone(), root.clone()).await? > before,
+        "a reporter was started for the message",
+    )?;
     harness.close(&context).await?;
     println!("\n  (process restarts)");
     streams.clear();
@@ -622,7 +770,11 @@ async fn main() -> Result<()> {
     settle(harness.clone(), root.clone()).await?;
     let snapshot = lines.lock().clone();
     check(
-        snapshot.iter().filter(|l| l.as_str() == "> reader: Moby Dick.").count() == 1,
+        snapshot
+            .iter()
+            .filter(|l| l.as_str() == "> reader: Moby Dick.")
+            .count()
+            == 1,
         "the answer arrived exactly once after the restart",
     )?;
 

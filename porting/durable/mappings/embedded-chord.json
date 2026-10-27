@@ -1,6 +1,9 @@
 {
   "reference": "5e63241d0294ed3fcfc4388c737a8ea27e09c74e",
-  "runner": "crates/pi-durable-jsrt/examples/embedded_stock.rs",
+  "runner": {
+    "sourceAliases": "@earendil-works/pi-ai[/*] and @earendil-works/pi-telemetry[/*] resolve to the pinned packages/{ai,telemetry}/src/<sub>.ts (else <sub>/index.ts), the stock resolver plugin rule; git status of those src trees must be clean before and after each run (report: sourceAliases). context.test.ts imports @earendil-works/pi-telemetry through it.",
+    "childCounters": "node-mode children write native counters to PI_DURABLE_EMBEDDED_COUNTERS_DIR; the parent sums them (report: native.children, native.childMethods)."
+  },
   "files": [
     {
       "test": "packages/chord/test/json.test.ts",
@@ -199,11 +202,11 @@
     {
       "test": "packages/chord/test/delta-tracker/retention.test.ts",
       "sha256": "3bb2287b0e1229ade82630cbec5125f931454ba33e5fde158539b84a20f2baac",
-      "passed": 13,
-      "failed": 1,
+      "passed": 14,
+      "failed": 0,
       "total": 14,
-      "nativeCalls": 0,
-      "success": false,
+      "nativeCalls": 600115,
+      "success": true,
       "embeddedOnly": [
         {
           "name": "delta tracker retention across GC jobs > validates draft-proxies retention semantics",
@@ -230,18 +233,11 @@
           "status": "passed"
         }
       ],
-      "failures": [
-        "delta tracker retention across GC jobs validates obsolete-revisions retention semantics"
-      ],
-      "open": [
-        {
-          "case": "validates obsolete-revisions retention semantics",
-          "cause": "Boa engine GC-root artifact, not the glue: the worker's 50,000-row root stays reachable after 100 replacements. Reproduced without any Chord code: inside a block in an async module, `const t = { value: { rows: big } }; const r = new WeakRef(t.value.rows); for (let i = 0; i < 3; i++) t.value = { rows: [i] };` keeps `big` alive across gc() (retained), while the same code with `for (var i \u2026)`, a while loop, for-of, or at module top level frees it. The worker builds its WeakRef this way inside an if-block. A register-clearing-before-await patch to the vendored bytecompiler did not change it and was reverted; the cause is in Boa's `for (let \u2026)` lowering (per-iteration scope / hoisted condition / const-binding cache) and belongs to the substrate/Boa owner."
-        },
-        {
-          "case": "(runner policy) native calls=0",
-          "cause": "Every case runs in a child `process.execPath --expose-gc retention.worker.ts <scenario>` (the runner's node mode, routed to the embedded modules via PI_DURABLE_EMBEDDED_REFERENCE). The children make the native calls; the parent's counters stay 0, so the runner's `calls > 0` rule fails the mode even with all cases passing. Needs the runner (chunk A) to aggregate child counters or exempt subprocess-only files."
-        }
+      "failures": [],
+      "nativeChildren": 14,
+      "notes": [
+        "Every case runs in a child `process.execPath --expose-gc retention.worker.ts <scenario>` (runner node mode, routed to the embedded modules); the children's native counters are summed into the parent report (native.children=14).",
+        "obsolete-revisions was a Boa bug, fixed in vendor/boa_engine (bytecompiler/statement/loop.rs): a `for (let \u2026)` loop with all-local bindings allocated an extra persistent register that was never written and kept the `new WeakRef(t.value.rows)` argument alive across `await`. Regression: crates/pi-jsrt/tests/boa_patches.rs::for_let_loop_does_not_keep_a_dead_temporary_alive_across_await (red before the fix, green after)."
       ]
     },
     {
@@ -285,19 +281,24 @@
   ],
   "summary": {
     "files": 11,
-    "passed": 226,
+    "passed": 227,
     "total": 227,
     "embeddedOnlyPassed": 35,
     "embeddedOnlyTotal": 35,
-    "note": "The plan counted 36 embedded-only Chord cases; delta-diff 'combines removals, append, and a shared-subtree survivor edit' was reclassified native when the identity-guided native diff landed (chord-b.json), leaving 35, all passing embedded."
+    "note": "The plan counted 36 embedded-only Chord cases; delta-diff 'combines removals, append, and a shared-subtree survivor edit' became native when the identity-guided native diff landed (chord-b.json), leaving 35."
   },
   "design": {
-    "context": "JS Context objects own a native pi_chord Context (values stored natively as handles, toString native, caller cancellation mirrored into a native AbortController); JS AbortSignal/telemetry span identities stay JS. `pi-durable:internal/chord/context` exports nativeContext(context) for durable glue.",
+    "context": "JS Context objects own a native pi_chord Context (values stored natively as handles, toString native, caller cancellation mirrored into a native AbortController); JS AbortSignal/telemetry span identities stay JS. `pi-durable:internal/chord/context` exports nativeContext(context) for durable glue. Rust receives it with pi_durable_jsrt::dispatch::chord::context_from(&HostValue) (tests/chord_embedded.rs::a_js_context_crosses_to_rust_with_its_cancellation).",
     "watch": "JS lifecycle (pi-durable:internal/src/chord/watch): delivery on the JS job queue is the contract; native sources feed advance/retire/end.",
     "json": "copyJson: JS structural check (prototypes, descriptors, cycles) + native json.copy; isJsonValue: JS structural check.",
     "delta": "Op/wire/path validation, overlap, Encoder/Decoder and diffRevisions are native (payload slots never cross; diff receives an identity graph so JS references become shared Arcs). apply/applyImmutable(Batches) are JS copy-on-write over native validation because untouched-subtree and payload identity are asserted.",
     "tracker": "Port of upstream tracker.ts (types stripped) in pi-durable:internal/chord/delta/tracker; native touchpoints are copyJson (json.copy) per placement, overlap, and natively validated applyImmutable. Native emission cannot keep the asserted JS identities, proxies, held handles or GC retention (see report to lead).",
     "sqlite": "validateSqliteSchemaPrefix native; applySqliteMigrations JS over any SqliteDatabase; NodeSqliteDatabase is the upstream adapter over pi-jsrt's native node:sqlite (it must wrap a caller's DatabaseSync); DurableObjectSqliteDatabase wraps a caller's ctx.storage.",
-    "engine": "vendor/boa_engine Array set_length fast path no longer skips truncation when a coercion grew the array (tracker.test.ts 'matches native structural coercion ordering'); pi-jsrt node:v8 setFlagsFromString('--expose-gc') now exposes gc in later node:vm contexts (watch.test.ts collect helper)."
+    "engine": "vendor/boa_engine: Array::set_length fast path no longer skips truncation (boa_patches.rs::splice_truncates_elements_added_by_a_coercion); for-let all-local bindings no longer allocate a dead persistent register (boa_patches.rs::for_let_loop_does_not_keep_a_dead_temporary_alive_across_await); both recorded in vendor/boa_engine/PATCH.md. pi-jsrt node:v8 setFlagsFromString('--expose-gc') exposes gc in later node:vm contexts (vm.rs::expose_gc_flag_reaches_new_vm_contexts)."
+  },
+  "differential": {
+    "test": "crates/pi-durable-jsrt/tests/tracker_differential.rs::js_and_native_trackers_emit_identical_batches",
+    "what": "11 edit scripts (scalar/nested sets, delete, string append, array append, upstream removals-then-inserts, cancelled insert, reverse, parity sort, move+edit, remove/permute/insert, queue shift/push) run through the embedded JS tracker (Proxy draft and its mutators) and the native pi_chord Tracker (state() edits, splice, permute); op batches must be identical. Covers verbs a, d, m, p, s.",
+    "notExpressible": "Native has no held-handle, proxy-identity, comparator re-entrancy, fill/copyWithin, dense-region or reserved-key-fold API, so those emission paths are covered only by the upstream tracker.test.ts cases."
   }
 }

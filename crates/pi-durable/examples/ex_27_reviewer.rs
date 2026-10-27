@@ -56,13 +56,22 @@ async fn main() -> Result<()> {
     let context = ctx();
     // The reviewer works in its own checkout, in practice a `git worktree add`.
     let worktree = tempfile::tempdir().map_err(|e| Error::message(e.to_string()))?;
-    std::fs::write(worktree.path().join("user.ts"), "export const name = (user) => user.name;\n")
-        .map_err(|e| Error::message(e.to_string()))?;
+    std::fs::write(
+        worktree.path().join("user.ts"),
+        "export const name = (user) => user.name;\n",
+    )
+    .map_err(|e| Error::message(e.to_string()))?;
 
     let (models, faux) = faux(RegisterFauxProviderOptions {
         models: vec![
-            FauxModelDefinition { id: "big".into(), ..Default::default() },
-            FauxModelDefinition { id: "small".into(), ..Default::default() },
+            FauxModelDefinition {
+                id: "big".into(),
+                ..Default::default()
+            },
+            FauxModelDefinition {
+                id: "small".into(),
+                ..Default::default()
+            },
         ],
         tokens_per_second: Some(f64::INFINITY),
         ..Default::default()
@@ -81,9 +90,13 @@ async fn main() -> Result<()> {
         extensions: Some(vec!["coding-tools".into()]),
         ..Default::default()
     });
-    options.env = Some(cwd_env(std::env::current_dir().map_err(|e| Error::message(e.to_string()))?));
+    options.env = Some(cwd_env(
+        std::env::current_dir().map_err(|e| Error::message(e.to_string()))?,
+    ));
     let harness = Harness::open(Arc::new(MemoryStorage::new()), options, &context).await?;
-    harness.root(root_options("big", json!({})), &context).await?;
+    harness
+        .root(root_options("big", json!({})), &context)
+        .await?;
 
     // Everything the reviewer is, stored on its conversation: the model, exactly these extensions in this order,
     // only the read tool, and its directory. A restart keeps all of it.
@@ -110,17 +123,33 @@ async fn main() -> Result<()> {
         model["modelId"],
         extension_names(&resolved),
         tool_names(&resolved),
-        resolved.cwd.as_ref().is_some_and(|cwd| cwd.to_string() == worktree.path().to_string_lossy())
+        resolved
+            .cwd
+            .as_ref()
+            .is_some_and(|cwd| cwd.to_string() == worktree.path().to_string_lossy())
     );
-    check(model["modelId"] == "small", "the reviewer uses the cheaper model")?;
-    check(extension_names(&resolved) == ["coding-tools", "reviewer"], "exactly these extensions in this order")?;
+    check(
+        model["modelId"] == "small",
+        "the reviewer uses the cheaper model",
+    )?;
+    check(
+        extension_names(&resolved) == ["coding-tools", "reviewer"],
+        "exactly these extensions in this order",
+    )?;
     check(tool_names(&resolved) == ["read"], "read-only tools")?;
     check(
-        resolved.cwd.as_ref().is_some_and(|cwd| cwd.to_string() == worktree.path().to_string_lossy()),
+        resolved
+            .cwd
+            .as_ref()
+            .is_some_and(|cwd| cwd.to_string() == worktree.path().to_string_lossy()),
         "its own directory",
     )?;
 
-    reviewer.submit(SubmissionDraft::input("Review user.ts."), &context).await?.wait(&context).await?;
+    reviewer
+        .submit(SubmissionDraft::input("Review user.ts."), &context)
+        .await?
+        .wait(&context)
+        .await?;
     let mut findings = Vec::new();
     for entry in transcript(&reviewer, 20).await? {
         let text = message_text(&entry);
@@ -133,7 +162,11 @@ async fn main() -> Result<()> {
         }
     }
     check(
-        findings == ["1. `name` does not handle a missing user.".to_string(), format!("2. `user` has no type. {DONE}")],
+        findings
+            == [
+                "1. `name` does not handle a missing user.".to_string(),
+                format!("2. `user` has no type. {DONE}"),
+            ],
         "the review loop gave a second pass until done",
     )?;
     let reads = transcript(&reviewer, 20)
@@ -142,6 +175,9 @@ async fn main() -> Result<()> {
         .filter(|entry| is_kind(entry, "pi.tool-result"))
         .map(message_text)
         .collect::<Vec<_>>();
-    check(reads.len() == 1 && reads[0].contains("export const name"), "the reviewer read its own checkout")?;
+    check(
+        reads.len() == 1 && reads[0].contains("export const name"),
+        "the reviewer read its own checkout",
+    )?;
     harness.close(&context).await
 }

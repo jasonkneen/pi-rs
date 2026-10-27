@@ -18,7 +18,10 @@ async fn main() -> Result<()> {
     let context = Context::default();
     let files = extension(
         "files",
-        vec![path_tool("read", "Read a file"), path_tool("write", "Write a file")],
+        vec![
+            path_tool("read", "Read a file"),
+            path_tool("write", "Write a file"),
+        ],
     );
     let search = extension("search", vec![path_tool("grep", "Search files")]);
     // Apps may attach their own metadata to tools, such as a prompt snippet. Sections see the
@@ -62,7 +65,9 @@ async fn main() -> Result<()> {
     });
     let settings = options.settings.clone();
     let harness = Harness::open(Arc::new(MemoryStorage::new()), options, &context).await?;
-    let root = harness.root(ConversationOptions::default(), &context).await?;
+    let root = harness
+        .root(ConversationOptions::default(), &context)
+        .await?;
 
     let tools = || async { tool_names(&root.agent(&context).await?) };
 
@@ -81,7 +86,10 @@ async fn main() -> Result<()> {
         &context,
     )
     .await?;
-    let stored = harness.snapshot(&AGENT_DOC, root.id, &context).await?.unwrap();
+    let stored = harness
+        .snapshot(&AGENT_DOC, root.id, &context)
+        .await?
+        .unwrap();
     println!("stored: {}", stored.0.value());
     assert_eq!(
         stored.0.value().to_string(),
@@ -104,16 +112,22 @@ async fn main() -> Result<()> {
     assert_eq!(sorted, ["read", "write"]);
 
     // Deselect an extension; `null` clears a stored field back to the host default.
-    root.configure(obj(r#"{"extensions":{"remove":[{"name":"search"}]},"tools":null}"#), &context)
-        .await?;
+    root.configure(
+        obj(r#"{"extensions":{"remove":[{"name":"search"}]},"tools":null}"#),
+        &context,
+    )
+    .await?;
     let without_search = tools().await?;
     println!("without search: {without_search:?}");
     assert_eq!(without_search, ["read", "write"]);
 
     // Stored names outlive the code: uninstalling "files" leaves it selected, and requests
     // just stop offering its tools until it is back.
-    root.configure(obj(r#"{"extensions":[{"name":"files"},{"name":"search"}]}"#), &context)
-        .await?;
+    root.configure(
+        obj(r#"{"extensions":[{"name":"files"},{"name":"search"}]}"#),
+        &context,
+    )
+    .await?;
     registry.uninstall(&"files".into())?;
     let uninstalled = tools().await?;
     println!("files uninstalled: {uninstalled:?}");
@@ -144,7 +158,10 @@ async fn main() -> Result<()> {
             &context,
         )
         .await?;
-    chat.submit(SubmissionDraft::input("hi"), &context).await?.wait(&context).await?;
+    chat.submit(SubmissionDraft::input("hi"), &context)
+        .await?
+        .wait(&context)
+        .await?;
     let system = chat
         .context(None, &context)
         .await?
@@ -156,7 +173,8 @@ async fn main() -> Result<()> {
     println!("tool_snippets: {}", system["sections"]["tool_snippets"]);
     assert_eq!(
         system["sections"]["tool_snippets"],
-        "<tool_snippets>\nUse read for files.\nUse write for files.\nUse grep for files.\n</tool_snippets>"
+        // "files" was reinstalled above, so it now follows "search" in installation order.
+        "<tool_snippets>\nUse grep for files.\nUse read for files.\nUse write for files.\n</tool_snippets>"
     );
 
     harness.close(&context).await

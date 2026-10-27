@@ -4,7 +4,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { timerPolicy } from "./worker.mjs";
 
-const fresh = () => env.SESSIONS.get(env.SESSIONS.newUniqueId());
+const fresh = () => env.WAKE.get(env.WAKE.newUniqueId());
 
 /** Poll `check` inside the object until it holds. */
 async function eventually(stub: any, check: (instance: any, state: any) => Promise<boolean>): Promise<void> {

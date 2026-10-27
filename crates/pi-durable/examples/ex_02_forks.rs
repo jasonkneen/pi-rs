@@ -127,7 +127,11 @@ async fn main() -> Result<()> {
     let transcript: Vec<Option<String>> = page
         .items
         .iter()
-        .map(|e| e.data.as_ref().and_then(|d| d.to_utf8().map(|s| s.to_string())))
+        .map(|e| {
+            e.data
+                .as_ref()
+                .and_then(|d| d.to_utf8().map(|s| s.to_string()))
+        })
         .collect();
     println!("fork transcript: {transcript:?}");
     assert_eq!(transcript, vec![Some("hello".to_string())]);

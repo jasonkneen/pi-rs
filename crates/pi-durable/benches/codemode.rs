@@ -15,9 +15,12 @@ use support::*;
 async fn run(codemode: bool, sequential: bool, n: usize) -> Result<(f64, u64)> {
     let directory = tempfile::tempdir().map_err(bench_err)?;
     let (models, faux) = faux(fast());
-    let echo = tool("echo", "echo", r#"{"type":"object","properties":{"i":{"type":"number"}},"required":["i"]}"#, |args, _, _| {
-        Box::pin(async move { Ok(text_result(&sj(args.value())["i"].to_string())) })
-    });
+    let echo = tool(
+        "echo",
+        "echo",
+        r#"{"type":"object","properties":{"i":{"type":"number"}},"required":["i"]}"#,
+        |args, _, _| Box::pin(async move { Ok(text_result(&sj(args.value())["i"].to_string())) }),
+    );
     let mut plain = tool(
         "plain",
         "plain",
@@ -27,7 +30,12 @@ async fn run(codemode: bool, sequential: bool, n: usize) -> Result<(f64, u64)> {
                 let args = sj(args.value());
                 let n = args["n"].as_u64().unwrap_or(0);
                 let call = |i: u64| {
-                    api.execute_tool("echo", object(&json!({"i": i}).to_string()), &context, NestedCallOptions::default())
+                    api.execute_tool(
+                        "echo",
+                        object(&json!({"i": i}).to_string()),
+                        &context,
+                        NestedCallOptions::default(),
+                    )
                 };
                 if args["shape"] == "sequential" {
                     for i in 0..n {
@@ -55,22 +63,35 @@ async fn run(codemode: bool, sequential: bool, n: usize) -> Result<(f64, u64)> {
     let code = if sequential {
         format!(r#"for (let i = 0; i < {n}; i++) await tools.echo({{ i }}); return "done";"#)
     } else {
-        format!(r#"await Promise.all(Array.from({{ length: {n} }}, (_, i) => tools.echo({{ i }}))); return "done";"#)
+        format!(
+            r#"await Promise.all(Array.from({{ length: {n} }}, (_, i) => tools.echo({{ i }}))); return "done";"#
+        )
     };
     let step = if codemode {
         call("codemode", json!({"code": code}), "c1")
     } else {
-        call("plain", json!({"n": n, "shape": if sequential { "sequential" } else { "parallel" }}), "c1")
+        call(
+            "plain",
+            json!({"n": n, "shape": if sequential { "sequential" } else { "parallel" }}),
+            "c1",
+        )
     };
     faux.set_responses(vec![step, answer("ok")]);
-    let storage = open_native_sqlite_storage(directory.path().join("session.sqlite"), NativeSqliteStorageOptions::default()).await?;
+    let storage = open_native_sqlite_storage(
+        directory.path().join("session.sqlite"),
+        NativeSqliteStorageOptions::default(),
+    )
+    .await?;
     let (storage, tally) = Counted::wrap(Arc::new(storage));
     let context = ctx();
     let harness = Harness::open(storage, HarnessOptions::new(registry, models), &context).await?;
     let root = harness.root(root_options(), &context).await?;
     let commits_before = tally.snapshot().0;
     let started = Instant::now();
-    root.submit(SubmissionDraft::input("go"), &context).await?.wait(&context).await?;
+    root.submit(SubmissionDraft::input("go"), &context)
+        .await?
+        .wait(&context)
+        .await?;
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     assert_tool_succeeded(&root, if codemode { "codemode" } else { "plain" }).await?;
     let commits = tally.snapshot().0 - commits_before;

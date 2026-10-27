@@ -38,7 +38,9 @@ async fn main() -> Result<()> {
         ToolDeclaration::new(
             "todo",
             "Add an item to your todo list",
-            json(r#"{"type":"object","properties":{"item":{"type":"string"}},"required":["item"]}"#),
+            json(
+                r#"{"type":"object","properties":{"item":{"type":"string"}},"required":["item"]}"#,
+            ),
         ),
         Arc::new(move |args, api, call_context| {
             let todos = tool_todos.clone();
@@ -112,10 +114,13 @@ async fn main() -> Result<()> {
         faux_text_message("Noted.").into(),
         faux_text_message("Working on it.").into(),
     ]);
-    root.submit(SubmissionDraft::input("Remember to fix the build."), &context)
-        .await?
-        .wait(&context)
-        .await?;
+    root.submit(
+        SubmissionDraft::input("Remember to fix the build."),
+        &context,
+    )
+    .await?
+    .wait(&context)
+    .await?;
     let stored = harness.snapshot(&todos, root.id, &context).await?.unwrap();
     println!("todos: {stored:?}");
     assert_eq!(stored.items, ["fix the build"]);

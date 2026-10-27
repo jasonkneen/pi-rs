@@ -20,6 +20,7 @@
 //!   serde_json's recursion limit (128) are rejected with serde_json's message.
 
 pub mod diff;
+pub mod direct;
 pub mod strict;
 pub mod utf8;
 

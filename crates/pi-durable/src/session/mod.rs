@@ -5,6 +5,8 @@ mod forks;
 mod guard;
 mod transaction;
 mod types;
+// `std::time` panics on wasm32-unknown-unknown; web-time is std::time natively.
+use web_time::{SystemTime, UNIX_EPOCH};
 use crate::timers::Timers;
 pub use crate::timers::{DisarmTimer, SetTimer};
 use crate::{
@@ -27,7 +29,6 @@ use std::{
     collections::HashMap,
     future::Future,
     sync::{Arc, Weak},
-    time::{SystemTime, UNIX_EPOCH},
 };
 pub use transaction::{DocDraft, Transaction};
 use transaction::{Loaded, LoadedDocument, TransactionHost};
@@ -1162,10 +1163,27 @@ impl Session {
             sweep_jobs: usize::from(s.sweep_pending),
         }
     }
+    /// Upstream `#touchDocument`: the clock and the retention are read only where upstream reads
+    /// them (a host clock or retention reader may be a callback into the host), and a sweep is
+    /// scheduled only when none is pending or the retention was shortened since.
     fn touch(&self, address: &str) {
+        let since = {
+            let s = self.inner.state.lock();
+            let Some(id) = s.cache.get(address).map(|l| l.lock().record.id()) else {
+                return;
+            };
+            if s.attached.contains_key(&id) {
+                return;
+            }
+            s.idle.get(address).copied()
+        };
         let now = self.now();
-        let retention = self.document_retention();
+        if let Some(since) = since
+            && now - since < 1000.0_f64.min(self.document_retention() / 10.0)
         {
+            return;
+        }
+        let pending = {
             let mut s = self.inner.state.lock();
             let Some(id) = s.cache.get(address).map(|l| l.lock().record.id()) else {
                 return;
@@ -1173,16 +1191,22 @@ impl Session {
             if s.attached.contains_key(&id) {
                 return;
             }
-            if s.idle
-                .get(address)
-                .is_some_and(|last| now - *last < 1000.0_f64.min(retention / 10.0))
-            {
-                return;
-            }
             s.idle.shift_remove(address);
             s.idle.insert(address.into(), now);
+            match (s.timer_at, s.sweep_pending) {
+                (_, true) => Some(None),
+                (Some(at), false) => Some(Some(at)),
+                (None, false) => None,
+            }
+        };
+        let schedule = match pending {
+            None => true,
+            Some(Some(at)) => at > now + self.document_retention(),
+            Some(None) => false,
+        };
+        if schedule {
+            self.arm_sweep();
         }
-        self.arm_sweep();
     }
     fn sweep(&self) {
         let cutoff = self.now() - self.document_retention();

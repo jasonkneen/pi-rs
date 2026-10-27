@@ -656,7 +656,7 @@ async fn sts_request(
         if !retryable || attempt >= max || !quota.acquire(throttling) {
             return Err(error);
         }
-        tokio::time::sleep(Duration::from_millis(sdk_retry_delay_ms(attempt - 1, throttling, retry_after))).await;
+        crate::utils::wasm::sleep(Duration::from_millis(sdk_retry_delay_ms(attempt - 1, throttling, retry_after))).await;
         attempt += 1;
     }
 }
@@ -994,7 +994,7 @@ async fn send_aws_sdk_request(
         if !retryable || attempt >= max || !quota.acquire(throttling) {
             return outcome;
         }
-        tokio::time::sleep(Duration::from_millis(sdk_retry_delay_ms(attempt - 1, throttling, retry_after))).await;
+        crate::utils::wasm::sleep(Duration::from_millis(sdk_retry_delay_ms(attempt - 1, throttling, retry_after))).await;
         attempt += 1;
     }
 }
@@ -1304,7 +1304,7 @@ async fn from_login(profile: &Profile, context: &CredentialContext) -> anyhow::R
         if !retryable || attempt >= max || !quota.acquire(throttling) {
             break result;
         }
-        tokio::time::sleep(Duration::from_millis(sdk_retry_delay_ms(attempt - 1, throttling, retry_after))).await;
+        crate::utils::wasm::sleep(Duration::from_millis(sdk_retry_delay_ms(attempt - 1, throttling, retry_after))).await;
         attempt += 1;
     };
     let fresh_unexpired = |error: String| -> anyhow::Result<AwsCredentials> {

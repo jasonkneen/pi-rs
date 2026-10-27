@@ -115,6 +115,7 @@ fn processor(args: &Args) -> HostResult<Arc<NativeImages>> {
 
 impl Dispatch for ImagesDispatch {
     fn register(&self, m: &mut Methods) {
+        photon(m);
         // (worker, idleMs) -> processor
         m.sync("image.photon", |_, args: Args| {
             let options = NodePhotonImagesOptions {
@@ -178,4 +179,65 @@ impl Dispatch for ImagesDispatch {
             )?))))
         });
     }
+}
+
+/// One `@silvia-odwyer/photon` `PhotonImage` (`js/internal/photon.js`); `free()` empties it.
+struct Photon(parking_lot::Mutex<Option<photon_rs::PhotonImage>>);
+
+/// Run photon-rs code that panics where its wasm build traps (`unwrap` on bad input); the wasm
+/// trap surfaces in JS as `RuntimeError: unreachable`, so the panic does too.
+fn photon_call<T>(f: impl FnOnce() -> T) -> HostResult<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .map_err(|_| HostError::new(crate::errors::ErrorClass::Error, "unreachable"))
+}
+
+fn with_photon<T>(args: &Args, f: impl FnOnce(&photon_rs::PhotonImage) -> T) -> HostResult<T> {
+    let photon = args.native::<Photon>(0)?;
+    let image = photon.0.lock();
+    let image = image.as_ref().ok_or_else(|| {
+        HostError::new(
+            crate::errors::ErrorClass::Error,
+            "null pointer passed to rust",
+        )
+    })?;
+    photon_call(|| f(image))
+}
+
+/// The `photon.*` methods behind the runner's native substitute for `@silvia-odwyer/photon`
+/// (same photon-rs 0.3.3 source as the package's WebAssembly, compiled natively).
+fn photon(m: &mut Methods) {
+    m.sync("photon.new", |_, args: Args| {
+        let raw = bytes(&args, 0)?.to_vec();
+        let (width, height) = (args.f64(1)? as u32, args.f64(2)? as u32);
+        Ok(HostValue::native(Photon(parking_lot::Mutex::new(Some(
+            photon_rs::PhotonImage::new(raw, width, height),
+        )))))
+    });
+    m.sync("photon.fromByteslice", |_, args: Args| {
+        let data = bytes(&args, 0)?.to_vec();
+        let image = photon_call(|| photon_rs::PhotonImage::new_from_byteslice(data))?;
+        Ok(HostValue::native(Photon(parking_lot::Mutex::new(Some(
+            image,
+        )))))
+    });
+    m.sync("photon.width", |_, args: Args| {
+        with_photon(&args, |i| HostValue::from(f64::from(i.get_width())))
+    });
+    m.sync("photon.height", |_, args: Args| {
+        with_photon(&args, |i| HostValue::from(f64::from(i.get_height())))
+    });
+    m.sync("photon.rawPixels", |_, args: Args| {
+        with_photon(&args, |i| HostValue::Bytes(i.get_raw_pixels()))
+    });
+    m.sync("photon.png", |_, args: Args| {
+        with_photon(&args, |i| HostValue::Bytes(i.get_bytes()))
+    });
+    m.sync("photon.jpeg", |_, args: Args| {
+        let quality = args.f64(1)? as u8;
+        with_photon(&args, |i| HostValue::Bytes(i.get_bytes_jpeg(quality)))
+    });
+    m.sync("photon.free", |_, args: Args| {
+        args.native::<Photon>(0)?.0.lock().take();
+        Ok(HostValue::Undefined)
+    });
 }

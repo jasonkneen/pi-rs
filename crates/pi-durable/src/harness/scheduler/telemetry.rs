@@ -4,7 +4,7 @@ use pi_chord::context::with_telemetry;
 use pi_telemetry::{
     SpanError, SpanLink, SpanOptions, SpanOutcome, SpanRef, SpanStatus, TelemetryText,
 };
-use std::time::Instant;
+use web_time::Instant;
 
 pub(super) struct Phase {
     scheduler: TaskScheduler,

@@ -69,7 +69,7 @@ const JOBS_PER_POLL: u64 = 50;
 /// (`eval`, `Function`). Exceeding it ends the script with `kind: "timeout"`.
 pub const DEFAULT_LOOP_ITERATION_LIMIT: u64 = 100_000_000;
 
-/// Maximum JS call depth. Deep recursion past it ends the script with an uncatchable `RangeError`.
+/// Maximum JS call depth. Deep recursion past it throws a catchable `RangeError`, as in QuickJS.
 pub const DEFAULT_RECURSION_LIMIT: usize = 4096;
 
 /// Native stack of a VM thread. Large, because native built-ins that call back into JS (for

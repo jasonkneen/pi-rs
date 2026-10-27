@@ -207,7 +207,7 @@ async fn forwards_the_provider_session_id_every_turn_and_leads_requests_with_the
                     .collect();
                 seen.lock()
                     .push((options.session_id.as_ref().map(|s| s.to_string()), roles));
-                faux_text_message(&format!("answer {turn}"))
+                faux_text_message(format!("answer {turn}"))
             })
         })
         .collect::<Vec<_>>();
@@ -262,16 +262,17 @@ async fn forwards_the_provider_session_id_every_turn_and_leads_requests_with_the
         .await
         .unwrap()
         .to_string_lossy();
-    let seen = seen.lock();
-    assert_eq!(seen.len(), 3);
-    for (forwarded, roles) in seen.iter() {
-        assert_eq!(forwarded.as_deref(), Some(session_id.as_str()));
-        assert_eq!(
-            roles.first().map(String::as_str),
-            Some("system"),
-            "{roles:?}"
-        );
+    {
+        let seen = seen.lock();
+        assert_eq!(seen.len(), 3);
+        for (forwarded, roles) in seen.iter() {
+            assert_eq!(forwarded.as_deref(), Some(session_id.as_str()));
+            assert_eq!(
+                roles.first().map(String::as_str),
+                Some("system"),
+                "{roles:?}"
+            );
+        }
     }
-    drop(seen);
     harness.close(&Context::default()).await.unwrap();
 }

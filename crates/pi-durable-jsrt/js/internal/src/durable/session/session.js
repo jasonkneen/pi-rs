@@ -57,10 +57,7 @@ export class SessionImpl {
   }
 
   commitWith(callback, context, scope) {
-    // Run the callback one async frame below the binding's (as upstream's #runCommit awaits it):
-    // without it, a callback that resumes after `await tx.doc(...)` was observed never to settle
-    // on the in-process transport (session-tables/documents/forks timed out).
-    return operation(() => this.binding.commitWith(async (tx) => await callback(tx), context, scope));
+    return operation(() => this.binding.commitWith(callback, context, scope));
   }
 
   snapshot(...args) {

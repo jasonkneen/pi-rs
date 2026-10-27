@@ -70,6 +70,14 @@ impl<T> Clone for DocDraft<T> {
     }
 }
 impl<T> DocDraft<T> {
+    /// Look at the draft's current JSON without decoding it into `T`.
+    pub fn with_json<R>(&self, inspect: impl FnOnce(&JsonValue) -> R) -> Result<R> {
+        let change = self.cell.change.lock();
+        if self.cell.sealed.load(Ordering::Acquire) {
+            return Err(settled());
+        }
+        Ok(inspect(change.current()?))
+    }
     pub fn same_draft(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.cell, &other.cell)
     }
@@ -285,7 +293,7 @@ impl Transaction {
             );
         }
         let tx = self.clone();
-        pi_ai::utils::wasm::spawn(async move {
+        pi_chord::rt::spawn(async move {
             let result = std::panic::AssertUnwindSafe(async { callback(tx.clone()).await })
                 .catch_unwind()
                 .await

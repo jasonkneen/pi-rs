@@ -542,7 +542,7 @@ mod tests {
             if calls.load(Ordering::SeqCst) == 2 {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            crate::utils::wasm::sleep(std::time::Duration::from_millis(2)).await;
         }
         assert_eq!(calls.load(Ordering::SeqCst), 2);
 

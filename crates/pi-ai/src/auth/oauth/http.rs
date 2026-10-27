@@ -249,7 +249,7 @@ pub async fn send(
     let request_future = fetch(request);
     let timeout = async {
         match timeout_ms {
-            Some(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
+            Some(ms) => crate::utils::wasm::sleep(Duration::from_millis(ms)).await,
             None => std::future::pending::<()>().await,
         }
     };

@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use pi_codemode::{
     AbortController, CodemodeCallTarget, CodemodeDeclaredGlobal, CodemodeJsonDeclaredTool,
     CodemodeJsonOutcome, CodemodeJsonRun, CodemodeJsonRunHandle, CodemodeJsonRunOptions,
-    CodemodeSandbox, CodemodeSandboxOptions,
+    CodemodeSandbox,
 };
 use pi_json::strict::{JsonString, Map, Value};
 use pi_jsrt::JsHandle;
@@ -20,8 +20,18 @@ use crate::errors::{ErrorClass, HostError, HostResult};
 use crate::host::{Args, Call, Methods, call_async};
 use crate::value::HostValue;
 
-/// A sandbox's native state.
-pub struct Sandbox(pub CodemodeSandbox);
+/// A sandbox's native state: the native sandbox and the glue's tool adapter.
+pub struct Sandbox(pub CodemodeSandbox, Option<super::live::Callbacks>);
+
+impl Sandbox {
+    pub(super) fn live(sandbox: CodemodeSandbox, callbacks: super::live::Callbacks) -> Self {
+        Sandbox(sandbox, Some(callbacks))
+    }
+
+    pub(super) fn callbacks(&self) -> Option<&super::live::Callbacks> {
+        self.1.as_ref()
+    }
+}
 
 /// One started run.
 pub struct Run {
@@ -69,20 +79,6 @@ fn items(value: &HostValue) -> &[HostValue] {
         HostValue::Array(items) => items,
         _ => &[],
     }
-}
-
-fn sandbox_new(_call: &Call, args: Args) -> HostResult<HostValue> {
-    let options = args.get(0);
-    let memory = number(field(options, "memoryLimitBytes"), "memoryLimitBytes")?;
-    let sandbox = CodemodeSandbox::new(CodemodeSandboxOptions {
-        timeout_ms: number(field(options, "timeoutMs"), "timeoutMs")?,
-        memory_limit_bytes: memory.map(|n| n.max(0.0) as u64),
-        interrupt_budget: number(field(options, "interruptBudget"), "interruptBudget")?
-            .map(|n| n.max(0.0) as u64),
-        ..Default::default()
-    })
-    .map_err(|e| HostError::new(ErrorClass::Error, e.to_string()))?;
-    Ok(HostValue::native(Sandbox(sandbox)))
 }
 
 fn host_call(call: pi_codemode::CodemodeJsonHostCall) -> HostValue {
@@ -236,7 +232,8 @@ fn outcome(value: &HostValue) -> HostResult<CodemodeJsonOutcome> {
 }
 
 pub(super) fn register(m: &mut Methods) {
-    m.sync("codemode.sdk.sandboxNew", sandbox_new);
+    m.sync("codemode.sdk.sandboxNew", super::live::sandbox_new);
+    super::live::register(m);
     m.asynchronous("codemode.sdk.sandboxClose", |_call, args| async move {
         let sandbox = args.native::<Sandbox>(0)?;
         sandbox.0.close().await;

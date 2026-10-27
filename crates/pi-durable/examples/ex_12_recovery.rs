@@ -41,7 +41,11 @@ async fn main() -> Result<()> {
                 // its name, so if the process dies after printing but before the next checkpoint
                 // is saved, the rerun sees the memo and does not print the same tick twice.
                 let name = format!("printed-{n}");
-                if runtime.memo::<bool>(name.clone(), &task_context).await?.is_none() {
+                if runtime
+                    .memo::<bool>(name.clone(), &task_context)
+                    .await?
+                    .is_none()
+                {
                     runtime.store_memo(name, true, &task_context).await?;
                     println!("tick {n}");
                     log.lock().push(n);
@@ -67,7 +71,11 @@ async fn main() -> Result<()> {
                 // ...or the next tick after a short sleep, stored with the checkpoint, so the task
                 // holds no invocation meanwhile and a Harness opened later continues it.
                 runtime
-                    .sleep_until(runtime.now()? + 50.0, TickState::Tick { n: n + 1 }, &task_context)
+                    .sleep_until(
+                        runtime.now()? + 50.0,
+                        TickState::Tick { n: n + 1 },
+                        &task_context,
+                    )
                     .await
             })
         });
@@ -118,12 +126,18 @@ async fn main() -> Result<()> {
     *watch_for.lock() = 2;
     let first_run = open().await?;
     let task = ticker.clone();
-    let root = first_run.root(ConversationOptions::default(), &context).await?;
+    let root = first_run
+        .root(ConversationOptions::default(), &context)
+        .await?;
     let ticker_id = root
         .commit(
             move |tx| async move {
-                tx.create_task(&task, TickInput { to: 5 }, TaskOptions::new(TaskOwnership::Conversation))
-                    .await
+                tx.create_task(
+                    &task,
+                    TickInput { to: 5 },
+                    TaskOptions::new(TaskOwnership::Conversation),
+                )
+                .await
             },
             &context,
         )
@@ -136,12 +150,25 @@ async fn main() -> Result<()> {
 
     // Read the saved record through a Harness that never resumes, so nothing runs.
     let reader = open().await?;
-    let saved = reader.get_task(ticker_id, &context).await?.expect("task is saved");
+    let saved = reader
+        .get_task(ticker_id, &context)
+        .await?
+        .expect("task is saved");
     reader.close(&context).await?;
-    println!("closed; saved checkpoint: {:?} memos: {:?}", saved.state, saved.state.memos());
-    assert!(!matches!(saved.state, TaskState::Terminal { .. }), "the task was unfinished");
+    println!(
+        "closed; saved checkpoint: {:?} memos: {:?}",
+        saved.state,
+        saved.state.memos()
+    );
+    assert!(
+        !matches!(saved.state, TaskState::Terminal { .. }),
+        "the task was unfinished"
+    );
     let memos = saved.state.memos().expect("memos survive closing");
-    assert_eq!(memos.get(&JsonString::from("printed-2")), Some(&JsonValue::Bool(true)));
+    assert_eq!(
+        memos.get(&JsonString::from("printed-2")),
+        Some(&JsonValue::Bool(true))
+    );
 
     // Second run: nothing to restart by hand. Waiting for the unfinished task continues it. Tick 2
     // may run again, but its memo says it was already printed.
@@ -156,6 +183,10 @@ async fn main() -> Result<()> {
         serde_json::json!({"status": "completed", "result": "counted to 5"})
     );
     second_run.close(&context).await?;
-    assert_eq!(*printed.lock(), [1, 2, 3, 4, 5], "every tick printed exactly once");
+    assert_eq!(
+        *printed.lock(),
+        [1, 2, 3, 4, 5],
+        "every tick printed exactly once"
+    );
     Ok(())
 }

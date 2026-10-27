@@ -293,6 +293,7 @@ impl DocumentState for JsonObject {
     }
 }
 type TypedMigration<T> = Arc<dyn Fn(JsonObject, u64) -> Result<T> + Send + Sync>;
+type RawCheckpoint = Arc<dyn Fn(&JsonObject, &[Op], CheckpointInfo) -> bool + Send + Sync>;
 type TypedCheckpoint<T> = Arc<dyn Fn(&T, &[Op], CheckpointInfo) -> bool + Send + Sync>;
 pub struct DocDefinition<T, S> {
     kind: JsonString,
@@ -301,6 +302,7 @@ pub struct DocDefinition<T, S> {
     initial: Arc<dyn Fn() -> Result<T> + Send + Sync>,
     migrate: Option<TypedMigration<T>>,
     checkpoint: Option<TypedCheckpoint<T>>,
+    raw_checkpoint: Option<RawCheckpoint>,
 }
 impl<T, S> DocDefinition<T, S> {
     pub fn new(
@@ -317,6 +319,7 @@ impl<T, S> DocDefinition<T, S> {
             initial: Arc::new(initial),
             migrate: None,
             checkpoint: Some(Arc::new(checkpoint)),
+            raw_checkpoint: None,
         }
     }
     pub fn with_migration(
@@ -330,6 +333,16 @@ impl<T, S> DocDefinition<T, S> {
     /// document into `T` after every change, which costs time proportional to its size per commit.
     pub fn never_checkpoint(mut self) -> Self {
         self.checkpoint = None;
+        self.raw_checkpoint = None;
+        self
+    }
+    /// Decide checkpoints from the stored JSON itself. Replaces the typed predicate, so a commit never decodes the
+    /// whole document just to answer it.
+    pub fn raw_checkpoint(
+        mut self,
+        checkpoint: impl Fn(&JsonObject, &[Op], CheckpointInfo) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.raw_checkpoint = Some(Arc::new(checkpoint));
         self
     }
 }
@@ -449,6 +462,7 @@ pub fn define_doc<T: DocumentState, S: DocScope>(
     validate(&definition.kind, definition.version)?;
     let initial = definition.initial;
     let checkpoint = definition.checkpoint;
+    let raw_checkpoint = definition.raw_checkpoint;
     let migrate = definition.migrate.map(|migrate| {
         Arc::new(move |value, version| to_object(&migrate(value, version)?)) as Migration
     });
@@ -460,15 +474,12 @@ pub fn define_doc<T: DocumentState, S: DocScope>(
             family: false,
             initial: Arc::new(move |_| to_object(&initial()?)),
             migrate,
-            checkpoint: match checkpoint {
-                Some(checkpoint) => Arc::new(move |value, ops, info| {
-                    Ok(checkpoint(
-                        &T::from_state(value.value())?,
-                        ops,
-                        info,
-                    ))
+            checkpoint: match (raw_checkpoint, checkpoint) {
+                (Some(raw), _) => Arc::new(move |value, ops, info| Ok(raw(value, ops, info))),
+                (None, Some(checkpoint)) => Arc::new(move |value, ops, info| {
+                    Ok(checkpoint(&T::from_state(value.value())?, ops, info))
                 }),
-                None => Arc::new(|_, _, _| Ok(false)),
+                (None, None) => Arc::new(|_, _, _| Ok(false)),
             },
         }),
         marker: PhantomData,
@@ -501,11 +512,7 @@ pub fn define_doc_family<
             migrate,
             checkpoint: match checkpoint {
                 Some(checkpoint) => Arc::new(move |value, ops, info| {
-                    Ok(checkpoint(
-                        &T::from_state(value.value())?,
-                        ops,
-                        info,
-                    ))
+                    Ok(checkpoint(&T::from_state(value.value())?, ops, info))
                 }),
                 None => Arc::new(|_, _, _| Ok(false)),
             },

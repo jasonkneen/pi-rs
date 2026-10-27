@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Weak};
-use std::time::Instant;
+use web_time::Instant;
 
 use indexmap::IndexMap;
 use parking_lot::Mutex;

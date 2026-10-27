@@ -7,6 +7,8 @@
 import { nativeTransport } from "pi-durable:internal/transport";
 import { temporaryHandle } from "pi-durable:internal/handles";
 import "@earendil-works/pi-durable/storage/memory";
+import { assertAcyclic } from "pi-durable:internal/storage";
+import { SqliteStorage as PublicSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 
 const stores = new WeakMap();
 const methods = [
@@ -28,7 +30,9 @@ const methods = [
   "close",
 ];
 
-class NativeSqliteStorage {}
+// An upstream `SqliteStorage` (instanceof and name), whose methods use the service's native store.
+const NativeSqliteStorage = class SqliteStorage extends PublicSqliteStorage {};
+
 
 for (const operation of methods) {
   Object.defineProperty(NativeSqliteStorage.prototype, operation, {
@@ -38,6 +42,13 @@ for (const operation of methods) {
       const store = stores.get(this);
       const context = args.pop();
       if (operation === "close" && store.closing) return store.closing;
+      if (operation === "commit") {
+        try {
+          assertAcyclic(args[0]);
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      }
       const adopt = operation === "commit" ? temporaryHandle(args.splice(1, 1)[0]) : undefined;
       const result = nativeTransport.request("sqlite.call", { sqlite: store.id, operation, args, adopt: adopt?.id }, context);
       const response = adopt ? result.finally(adopt.release) : result;

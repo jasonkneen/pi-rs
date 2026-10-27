@@ -29,7 +29,9 @@ fn tool_result(id: &str) -> JsonValue {
     ))
 }
 fn user(text: &str, timestamp: u32) -> JsonValue {
-    json(&format!(r#"{{"role":"user","content":"{text}","timestamp":{timestamp}}}"#))
+    json(&format!(
+        r#"{{"role":"user","content":"{text}","timestamp":{timestamp}}}"#
+    ))
 }
 
 async fn say(
@@ -74,21 +76,47 @@ async fn main() -> Result<()> {
         .await?;
     let id = transcript.id;
 
-    let question = say(&transcript, &context, "message", vec![user("read a and b", 1)]).await?;
+    let question = say(
+        &transcript,
+        &context,
+        "message",
+        vec![user("read a and b", 1)],
+    )
+    .await?;
     // Stored, never sent.
-    say(&transcript, &context, "message", vec![assistant("I crashed", &[], Some("aborted"))]).await?;
-    let calls = say(&transcript, &context, "message", vec![assistant("reading", &["a", "b"], None)]).await?;
+    say(
+        &transcript,
+        &context,
+        "message",
+        vec![assistant("I crashed", &[], Some("aborted"))],
+    )
+    .await?;
+    let calls = say(
+        &transcript,
+        &context,
+        "message",
+        vec![assistant("reading", &["a", "b"], None)],
+    )
+    .await?;
     // Results finish out of order.
     say(&transcript, &context, "message", vec![tool_result("b")]).await?;
     say(
         &transcript,
         &context,
         "pi.system",
-        vec![json(r#"{"role":"system","content":"","sections":{"cwd":"<cwd>/repo</cwd>"},"timestamp":4}"#)],
+        vec![json(
+            r#"{"role":"system","content":"","sections":{"cwd":"<cwd>/repo</cwd>"},"timestamp":4}"#,
+        )],
     )
     .await?;
     say(&transcript, &context, "message", vec![tool_result("a")]).await?;
-    say(&transcript, &context, "message", vec![assistant("a and b look fine", &[], None)]).await?;
+    say(
+        &transcript,
+        &context,
+        "message",
+        vec![assistant("a and b look fine", &[], None)],
+    )
+    .await?;
     let target = question.id;
     transcript
         .commit(
@@ -146,7 +174,10 @@ async fn main() -> Result<()> {
     let forked = shown(&cut.context(None, &context).await?);
     println!("fork messages: {forked:#?}");
     assert_eq!(forked.len(), 4);
-    assert_eq!(forked[..2], ["user: read a and b", "assistant: reading call(a) call(b)"]);
+    assert_eq!(
+        forked[..2],
+        ["user: read a and b", "assistant: reading call(a) call(b)"]
+    );
     assert_eq!(forked[2..], ["result(a) error", "result(b) error"]);
 
     // A headed summary replaces everything before the entry it points at.
@@ -169,15 +200,13 @@ async fn main() -> Result<()> {
 
     // entries() pages the stored transcript, newest first; nothing is deleted by heads or edits.
     let history = transcript
-        .entries(
-            ConversationEntryQuery::default(),
-            3,
-            None,
-            &context,
-        )
+        .entries(ConversationEntryQuery::default(), 3, None, &context)
         .await?;
     let newest: Vec<String> = history.items.iter().map(|e| e.kind.to_string()).collect();
-    println!("newest stored entries: {newest:?} more: {}", history.next.is_some());
+    println!(
+        "newest stored entries: {newest:?} more: {}",
+        history.next.is_some()
+    );
     assert_eq!(newest, ["summary", "note", "edit"]);
     assert!(history.next.is_some());
 

@@ -37,16 +37,32 @@ struct Options {
 }
 fn read_options() -> Options {
     if quick() {
-        Options { iterations: 3, warmup: 1, min_time: Duration::ZERO }
+        Options {
+            iterations: 3,
+            warmup: 1,
+            min_time: Duration::ZERO,
+        }
     } else {
-        Options { iterations: 10, warmup: 3, min_time: Duration::from_millis(300) }
+        Options {
+            iterations: 10,
+            warmup: 3,
+            min_time: Duration::from_millis(300),
+        }
     }
 }
 fn write_options() -> Options {
     if quick() {
-        Options { iterations: 3, warmup: 1, min_time: Duration::ZERO }
+        Options {
+            iterations: 3,
+            warmup: 1,
+            min_time: Duration::ZERO,
+        }
     } else {
-        Options { iterations: 20, warmup: 5, min_time: Duration::ZERO }
+        Options {
+            iterations: 20,
+            warmup: 5,
+            min_time: Duration::ZERO,
+        }
     }
 }
 
@@ -55,9 +71,16 @@ async fn open(backend: Backend, directory: &Path) -> Result<Arc<dyn Storage>> {
     Ok(match backend {
         Backend::Memory => Arc::new(MemoryStorage::new()),
         Backend::Sqlite => Arc::new(
-            open_native_sqlite_storage(directory.join("storage.sqlite"), NativeSqliteStorageOptions::default()).await?,
+            open_native_sqlite_storage(
+                directory.join("storage.sqlite"),
+                NativeSqliteStorageOptions::default(),
+            )
+            .await?,
         ),
-        Backend::Jsonl => Arc::new(JsonlStorage::open_native(directory.join("storage"), &context, Default::default()).await?),
+        Backend::Jsonl => Arc::new(
+            JsonlStorage::open_native(directory.join("storage"), &context, Default::default())
+                .await?,
+        ),
     })
 }
 fn path_of(backend: Backend, directory: &Path) -> PathBuf {
@@ -94,7 +117,10 @@ async fn main() -> Result<()> {
     let context = ctx();
     let scale = TIMING_SCALE;
     let mut keep = Vec::new();
-    println!("== read scenarios ({} entries, {} tasks, {} documents)", scale.entry_count, scale.task_count, scale.document_count);
+    println!(
+        "== read scenarios ({} entries, {} tasks, {} documents)",
+        scale.entry_count, scale.task_count, scale.document_count
+    );
     let mut stores = Vec::new();
     for backend in Backend::ALL {
         let directory = tempfile::tempdir().map_err(bench_err)?;
@@ -108,7 +134,11 @@ async fn main() -> Result<()> {
         for (backend, storage, dataset) in &stores {
             let got = scenario.run(storage.clone(), dataset.clone()).await?;
             if got != scenario.expected(dataset) {
-                return Err(bench_err(format!("{} on {}: got {got}", scenario.name, backend.name())));
+                return Err(bench_err(format!(
+                    "{} on {}: got {got}",
+                    scenario.name,
+                    backend.name()
+                )));
             }
             for _ in 0..options.warmup {
                 scenario.run(storage.clone(), dataset.clone()).await?;
@@ -120,7 +150,12 @@ async fn main() -> Result<()> {
                 scenario.run(storage.clone(), dataset.clone()).await?;
                 samples.push(start.elapsed());
             }
-            println!("{:<40} {:<7} {}", scenario.name, backend.name(), summary(&mut samples));
+            println!(
+                "{:<40} {:<7} {}",
+                scenario.name,
+                backend.name(),
+                summary(&mut samples)
+            );
         }
     }
 
@@ -138,7 +173,11 @@ async fn main() -> Result<()> {
             let (validation, _dir) = pool.pop().expect("validation fixture");
             let got = scenario.run(validation).await?;
             if got != scenario.expected {
-                return Err(bench_err(format!("{} on {}: got {got}", scenario.name, backend.name())));
+                return Err(bench_err(format!(
+                    "{} on {}: got {got}",
+                    scenario.name,
+                    backend.name()
+                )));
             }
             let mut samples = Vec::new();
             for (index, (storage, _directory)) in pool.iter().enumerate() {
@@ -148,7 +187,12 @@ async fn main() -> Result<()> {
                     samples.push(start.elapsed());
                 }
             }
-            println!("{:<40} {:<7} {}", scenario.name, backend.name(), summary(&mut samples));
+            println!(
+                "{:<40} {:<7} {}",
+                scenario.name,
+                backend.name(),
+                summary(&mut samples)
+            );
             for (storage, _) in &pool {
                 storage.close(&context).await?;
             }
@@ -156,7 +200,11 @@ async fn main() -> Result<()> {
     }
 
     println!("== reopen and first exact read");
-    let options = Options { iterations: if quick() { 3 } else { 20 }, warmup: if quick() { 1 } else { 3 }, min_time: Duration::ZERO };
+    let options = Options {
+        iterations: if quick() { 3 } else { 20 },
+        warmup: if quick() { 1 } else { 3 },
+        min_time: Duration::ZERO,
+    };
     for backend in [Backend::Sqlite, Backend::Jsonl] {
         let seed_dir = tempfile::tempdir().map_err(bench_err)?;
         let seed = open(backend, seed_dir.path()).await?;
@@ -170,7 +218,10 @@ async fn main() -> Result<()> {
             copy_store(backend, &seed_path, &path_of(backend, sample.path())).map_err(bench_err)?;
             let start = Instant::now();
             let storage = open(backend, sample.path()).await?;
-            let id = storage.entry(dataset.first_entry_id, &context).await?.map(|stored| stored.entry.id);
+            let id = storage
+                .entry(dataset.first_entry_id, &context)
+                .await?
+                .map(|stored| stored.entry.id);
             let elapsed = start.elapsed();
             if id != Some(dataset.first_entry_id) {
                 return Err(bench_err("the reopened store lost its first entry"));
@@ -180,7 +231,12 @@ async fn main() -> Result<()> {
             }
             reopened.push((storage, sample));
         }
-        println!("{:<40} {:<7} {}", "reopen and first exact read", backend.name(), summary(&mut samples));
+        println!(
+            "{:<40} {:<7} {}",
+            "reopen and first exact read",
+            backend.name(),
+            summary(&mut samples)
+        );
         for (storage, _) in reopened {
             storage.close(&context).await?;
         }

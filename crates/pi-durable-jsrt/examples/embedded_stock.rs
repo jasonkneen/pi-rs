@@ -229,6 +229,17 @@ fn routing(
     for dir in SOURCE_PACKAGES {
         source_package_aliases(reference, dir, &mut aliases);
     }
+    // Substituted dependency: `@silvia-odwyer/photon`'s JS (wasm-bindgen over photon-rs 0.3.3
+    // compiled to WebAssembly) is served by the same photon-rs 0.3.3 compiled natively
+    // (`pi-durable:internal/photon`); wasmi interprets the WebAssembly encoders far too slowly for
+    // the tests' fixture builders. The `.wasm` file itself stays in place for tests that compile it.
+    let photon = reference.join("node_modules/@silvia-odwyer/photon/photon_rs.js");
+    if photon.is_file() && embedded.contains_key("pi-durable:internal/photon") {
+        aliases.push((
+            photon.display().to_string(),
+            "pi-durable:internal/photon".to_string(),
+        ));
+    }
     (aliases, stubs)
 }
 

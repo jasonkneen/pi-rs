@@ -212,7 +212,11 @@ fn quote(value: &JsonString, out: &mut String) {
     while at < units.len() {
         // A run of printable ASCII needs no escape and no UTF-16 decoding.
         let start = at;
-        while at < units.len() && matches!(units[at], 0x20..=0x7e) && units[at] != 0x22 && units[at] != 0x5c {
+        while at < units.len()
+            && matches!(units[at], 0x20..=0x7e)
+            && units[at] != 0x22
+            && units[at] != 0x5c
+        {
             at += 1;
         }
         out.extend(units[start..at].iter().map(|unit| *unit as u8 as char));
@@ -331,11 +335,23 @@ impl fmt::Display for Value {
     }
 }
 
-impl Serialize for Value {
+/// The text form of a value, written as raw JSON so every serde serializer can carry it unchanged.
+struct RawText<'a>(&'a Value);
+impl Serialize for RawText<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serde_json::value::RawValue::from_string(stringify(self))
+        serde_json::value::RawValue::from_string(stringify(self.0))
             .map_err(serde::ser::Error::custom)?
             .serialize(serializer)
+    }
+}
+impl Serialize for Value {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // This crate's own serializer takes the value itself (lossless, no text); any other serializer
+        // ignores the newtype name and receives the raw JSON text.
+        crate::direct::offer_for_serialize(self);
+        let result = serializer.serialize_newtype_struct(crate::direct::MARKER, &RawText(self));
+        crate::direct::withdraw_serialize_offer();
+        result
     }
 }
 impl Serialize for JsonString {
@@ -343,10 +359,27 @@ impl Serialize for JsonString {
         Value::String(self.clone()).serialize(serializer)
     }
 }
-impl<'de> Deserialize<'de> for Value {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+struct ValueVisitor;
+impl<'de> serde::de::Visitor<'de> for ValueVisitor {
+    type Value = Value;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("any JSON value")
+    }
+    fn visit_newtype_struct<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Value, D::Error> {
+        // This crate's own deserializer hands the value over directly; any other deserializer yields raw JSON.
+        if let Some(value) = crate::direct::take_deserialize_offer() {
+            return Ok(value);
+        }
         let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
         parse(raw.get()).map_err(serde::de::Error::custom)
+    }
+}
+impl<'de> Deserialize<'de> for Value {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_newtype_struct(crate::direct::MARKER, ValueVisitor)
     }
 }
 impl<'de> Deserialize<'de> for JsonString {
@@ -358,9 +391,21 @@ impl<'de> Deserialize<'de> for JsonString {
     }
 }
 
-/// Serialize through JSON rather than serde's value visitor so raw UTF-16 strings survive.
+/// Serialize into a `Value`. The direct serializer keeps raw UTF-16 strings; a value it cannot represent falls back
+/// to the JSON text route, which reports the error serde_json always reported.
 pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, String> {
-    parse(&serde_json::to_string(value).map_err(|e| e.to_string())?)
+    match crate::direct::to_value_direct(value) {
+        Ok(value) => Ok(value),
+        Err(_) => parse(&serde_json::to_string(value).map_err(|e| e.to_string())?),
+    }
+}
+/// Deserialize from a `Value` without JSON text, falling back to the text route (and its error messages) when the
+/// direct deserializer cannot read the value.
+pub fn from_value<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T, String> {
+    match crate::direct::from_value_direct(value) {
+        Ok(value) => Ok(value),
+        Err(_) => serde_json::from_str(&stringify(value)).map_err(|e| e.to_string()),
+    }
 }
 
 pub fn parse(input: &str) -> Result<Value, String> {

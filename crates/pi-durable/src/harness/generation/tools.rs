@@ -65,7 +65,7 @@ pub(super) async fn tools(
             move |tx, _| async move {
                 let live = tx.doc(&LIVE_DOC, conversation).await?;
                 let task = create_tool_task(&tx, &current, round.assistant, next.clone()).await?;
-                live.update(|live| {
+                live::update_fields(&live, &["tools"], |live| {
                     if let Some(slot) = live.tools.as_mut().and_then(|slots| {
                         slots
                             .iter_mut()
@@ -73,7 +73,6 @@ pub(super) async fn tools(
                     }) {
                         slot.task_id = Some(task.untyped());
                     }
-                    Ok(())
                 })?;
                 round.tools.push(task);
                 Ok(Some(Next::Waiting {
@@ -303,14 +302,13 @@ async fn finish_tool_round(
                             start_run(&tx, conversation, &live, result.users).await?;
                         }
                     } else {
-                        live.update(|live| {
+                        live::update_fields(&live, &["tools", "nestedTools", "run"], |live| {
                             live.tools = None;
                             live.nested_tools = None;
                             if let Some(run) = live.run.as_mut().filter(|run| run.task_id == owner)
                             {
                                 run.inputs.extend(result.users);
                             }
-                            Ok(())
                         })?;
                         hand_over(
                             &live,

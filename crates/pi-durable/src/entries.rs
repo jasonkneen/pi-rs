@@ -4,10 +4,19 @@ use crate::{
 use pi_chord::{JsonString, JsonValue};
 use std::marker::PhantomData;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Entry<D = JsonValue> {
     kind: JsonString,
     marker: PhantomData<fn() -> D>,
+}
+// Manual: an entry token is a kind, so it clones whatever its data type.
+impl<D> Clone for Entry<D> {
+    fn clone(&self) -> Self {
+        Self {
+            kind: self.kind.clone(),
+            marker: PhantomData,
+        }
+    }
 }
 impl<D> Entry<D> {
     pub fn kind(&self) -> &JsonString {

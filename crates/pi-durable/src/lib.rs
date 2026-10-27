@@ -19,7 +19,6 @@ pub mod tasks;
 pub mod testing;
 pub mod timers;
 pub mod tool_search;
-#[cfg(not(target_arch = "wasm32"))]
 pub use harness::settled::SettledTask;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tools;
@@ -49,7 +48,6 @@ pub use harness::generation::{
     generation_task,
 };
 pub use harness::hooks::{HookKey, HookRunner};
-#[cfg(not(target_arch = "wasm32"))]
 pub use harness::hook_api::{DocumentReader, HookApi};
 pub use harness::inbox::{INBOX_DOC, InboxItem, InboxState, inbox_doc};
 pub use harness::inspect::{HarnessInspection, Scheduling, TaskInspection, TaskInspectionState};

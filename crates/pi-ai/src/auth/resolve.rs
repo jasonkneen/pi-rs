@@ -174,7 +174,7 @@ pub async fn refresh_stored_oauth_credential(
                         let timeout = CancellationToken::new();
                         let timer = timeout.clone();
                         let handle = crate::utils::wasm::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS)).await;
+                            crate::utils::wasm::sleep(Duration::from_millis(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS)).await;
                             timer.cancel();
                         });
                         let refreshed = oauth.refresh(current, timeout).await;

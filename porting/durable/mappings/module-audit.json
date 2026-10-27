@@ -38,8 +38,8 @@
      "rust": "crates/pi-chord/src/context.rs::BACKGROUND_CONTEXT",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable-jsrt/tests/env_embedded.rs",
-      "crates/pi-durable-jsrt/tests/chord_embedded.rs"
+      "crates/pi-durable-jsrt/tests/harness_embedded.rs",
+      "crates/pi-durable-jsrt/tests/env_embedded.rs"
      ],
      "tier": "tested"
     },
@@ -209,8 +209,8 @@
      "rust": "crates/pi-chord/src/delta.rs::Seg",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/tests/task_graph.rs",
-      "crates/pi-chord/tests/path_safety.rs"
+      "crates/pi-durable-jsrt/tests/tracker_differential.rs",
+      "crates/pi-durable/tests/task_graph.rs"
      ],
      "tier": "tested"
     },
@@ -245,8 +245,8 @@
      "rust": "crates/pi-chord/src/delta.rs::Op",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/tests/session.rs",
-      "crates/pi-durable/tests/task_graph.rs"
+      "crates/pi-durable-jsrt/tests/tracker_differential.rs",
+      "crates/pi-durable/tests/session.rs"
      ],
      "tier": "tested"
     },
@@ -488,8 +488,8 @@
      "rust": "crates/pi-chord/src/delta/tracker.rs::Tracker",
      "class": "mapped",
      "evidence": [
-      "crates/pi-chord/tests/delta_clone.rs",
-      "crates/pi-chord/tests/tracker_upstream.rs"
+      "crates/pi-durable-jsrt/tests/tracker_differential.rs",
+      "crates/pi-chord/tests/delta_clone.rs"
      ],
      "tier": "tested"
     },
@@ -499,8 +499,8 @@
      "rust": "crates/pi-chord/src/delta/tracker.rs::track",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/tests/task_ownership.rs",
-      "crates/pi-chord/tests/delta_clone.rs"
+      "crates/pi-durable-jsrt/tests/tracker_differential.rs",
+      "crates/pi-durable/tests/task_ownership.rs"
      ],
      "tier": "tested"
     }
@@ -545,8 +545,8 @@
      "rust": "crates/pi-chord/src/delta/tracker.rs::Tracker",
      "class": "mapped",
      "evidence": [
-      "crates/pi-chord/tests/delta_clone.rs",
-      "crates/pi-chord/tests/tracker_upstream.rs"
+      "crates/pi-durable-jsrt/tests/tracker_differential.rs",
+      "crates/pi-chord/tests/delta_clone.rs"
      ],
      "tier": "tested"
     },
@@ -556,8 +556,8 @@
      "rust": "crates/pi-chord/src/delta/tracker.rs::track",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/tests/task_ownership.rs",
-      "crates/pi-chord/tests/delta_clone.rs"
+      "crates/pi-durable-jsrt/tests/tracker_differential.rs",
+      "crates/pi-durable/tests/task_ownership.rs"
      ],
      "tier": "tested"
     },
@@ -585,8 +585,8 @@
      "rust": "crates/pi-chord/src/delta.rs::Op",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/tests/session.rs",
-      "crates/pi-durable/tests/task_graph.rs"
+      "crates/pi-durable-jsrt/tests/tracker_differential.rs",
+      "crates/pi-durable/tests/session.rs"
      ],
      "tier": "tested"
     }
@@ -1164,9 +1164,9 @@
      "rust": "crates/pi-durable/src/codemode/types.rs::CODEMODE_TOOL_NAME",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/src/codemode/tool.rs"
+      "crates/pi-durable/tests/exported_constants.rs"
      ],
-     "tier": "public-used-only"
+     "tier": "tested"
     },
     {
      "name": "CodemodeRunDoc",
@@ -1273,11 +1273,9 @@
      "tier": "tested"
     }
    ],
-   "missing": [
-    "CODEMODE_TOOL_NAME: public item CODEMODE_TOOL_NAME is exercised only through other source (crates/pi-durable/src/codemode/tool.rs); no test names it"
-   ],
-   "verdict": "partial",
-   "reason": "1 item(s) lack native tests/items"
+   "missing": [],
+   "verdict": "verified",
+   "reason": "Every export maps to a native item or is justified as JS-only; value-level items are tested or used by tested paths."
   },
   {
    "reference": "packages/durable/src/codemode/describe.ts",
@@ -1403,9 +1401,9 @@
      "rust": "crates/pi-durable/src/codemode/types.rs::CODEMODE_TOOL_NAME",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/src/codemode/tool.rs"
+      "crates/pi-durable/tests/exported_constants.rs"
      ],
-     "tier": "public-used-only"
+     "tier": "tested"
     },
     {
      "name": "CodemodeGlobal",
@@ -1509,11 +1507,9 @@
      "tier": "tested"
     }
    ],
-   "missing": [
-    "CODEMODE_TOOL_NAME: public item CODEMODE_TOOL_NAME is exercised only through other source (crates/pi-durable/src/codemode/tool.rs); no test names it"
-   ],
-   "verdict": "partial",
-   "reason": "1 item(s) lack native tests/items"
+   "missing": [],
+   "verdict": "verified",
+   "reason": "Every export maps to a native item or is justified as JS-only; value-level items are tested or used by tested paths."
   },
   {
    "reference": "packages/durable/src/codemode/models.ts",
@@ -1656,9 +1652,9 @@
      "rust": "crates/pi-durable/src/codemode/output.rs::DEFAULT_MAX_OUTPUT_TOKENS",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/src/codemode/call.rs"
+      "crates/pi-durable/tests/exported_constants.rs"
      ],
-     "tier": "public-used-only"
+     "tier": "tested"
     },
     {
      "name": "formatResult",
@@ -1672,11 +1668,9 @@
      "tier": "tested"
     }
    ],
-   "missing": [
-    "DEFAULT_MAX_OUTPUT_TOKENS: public item DEFAULT_MAX_OUTPUT_TOKENS is exercised only through other source (crates/pi-durable/src/codemode/call.rs); no test names it"
-   ],
-   "verdict": "partial",
-   "reason": "1 item(s) lack native tests/items"
+   "missing": [],
+   "verdict": "verified",
+   "reason": "Every export maps to a native item or is justified as JS-only; value-level items are tested or used by tested paths."
   },
   {
    "reference": "packages/durable/src/documents.ts",
@@ -3175,9 +3169,9 @@
      "rust": "crates/pi-durable/src/harness/harness.rs::default_harness_identity",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/src/harness/mod.rs"
+      "crates/pi-durable/tests/exported_constants.rs"
      ],
-     "tier": "public-used-only"
+     "tier": "tested"
     },
     {
      "name": "safeNow",
@@ -3212,11 +3206,9 @@
      "tier": "tested"
     }
    ],
-   "missing": [
-    "DEFAULT_HARNESS_IDENTITY: public item default_harness_identity is exercised only through other source (crates/pi-durable/src/harness/mod.rs); no test names it"
-   ],
-   "verdict": "partial",
-   "reason": "1 item(s) lack native tests/items"
+   "missing": [],
+   "verdict": "verified",
+   "reason": "Every export maps to a native item or is justified as JS-only; value-level items are tested or used by tested paths."
   },
   {
    "reference": "packages/durable/src/harness/inbox.ts",
@@ -3657,7 +3649,7 @@
      "note": "Name differs from upstream.",
      "evidence": [
       "crates/pi-durable/tests/misc_upstream.rs",
-      "crates/pi-durable/tests/harness.rs"
+      "crates/pi-durable/tests/default_retention.rs"
      ],
      "tier": "tested"
     },
@@ -3668,7 +3660,7 @@
      "class": "mapped",
      "evidence": [
       "crates/pi-durable/tests/misc_upstream.rs",
-      "crates/pi-durable/tests/harness.rs"
+      "crates/pi-durable/tests/default_retention.rs"
      ],
      "tier": "tested"
     }
@@ -3916,8 +3908,8 @@
      "rust": "crates/pi-durable/src/harness/telemetry.rs::DURABLE_TELEMETRY_SCHEMA",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/tests/telemetry_schema.rs",
-      "crates/pi-durable/src/harness/scheduler.rs (inline)"
+      "crates/pi-durable-jsrt/tests/harness_embedded.rs",
+      "crates/pi-durable/tests/telemetry_schema.rs"
      ],
      "tier": "tested"
     }
@@ -4272,7 +4264,7 @@
      "class": "mapped",
      "evidence": [
       "crates/pi-durable/tests/misc_upstream.rs",
-      "crates/pi-durable/tests/generation_runtime.rs"
+      "crates/pi-durable/tests/default_retention.rs"
      ],
      "tier": "tested"
     },
@@ -4514,7 +4506,7 @@
      "class": "mapped",
      "evidence": [
       "crates/pi-durable/tests/misc_upstream.rs",
-      "crates/pi-durable/tests/harness.rs"
+      "crates/pi-durable/tests/default_retention.rs"
      ],
      "tier": "tested"
     },
@@ -4906,16 +4898,14 @@
      "rust": "crates/pi-durable/src/images/mod.rs::create_photon_images",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/src/images/cloudflare.rs"
+      "crates/pi-durable/tests/exported_constants.rs"
      ],
-     "tier": "public-used-only"
+     "tier": "tested"
     }
    ],
-   "missing": [
-    "createPhotonImages: public item create_photon_images is exercised only through other source (crates/pi-durable/src/images/cloudflare.rs); no test names it"
-   ],
-   "verdict": "partial",
-   "reason": "1 item(s) lack native tests/items"
+   "missing": [],
+   "verdict": "verified",
+   "reason": "Every export maps to a native item or is justified as JS-only; value-level items are tested or used by tested paths."
   },
   {
    "reference": "packages/durable/src/images/node-worker.ts",
@@ -5441,9 +5431,9 @@
      "rust": "crates/pi-durable/src/harness/harness.rs::default_harness_identity",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/src/harness/mod.rs"
+      "crates/pi-durable/tests/exported_constants.rs"
      ],
-     "tier": "public-used-only"
+     "tier": "tested"
     },
     {
      "name": "Harness",
@@ -5582,7 +5572,7 @@
      "class": "mapped",
      "evidence": [
       "crates/pi-durable/tests/misc_upstream.rs",
-      "crates/pi-durable/tests/harness.rs"
+      "crates/pi-durable/tests/default_retention.rs"
      ],
      "tier": "tested"
     },
@@ -5645,8 +5635,8 @@
      "rust": "crates/pi-durable/src/harness/telemetry.rs::DURABLE_TELEMETRY_SCHEMA",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable/tests/telemetry_schema.rs",
-      "crates/pi-durable/src/harness/scheduler.rs (inline)"
+      "crates/pi-durable-jsrt/tests/harness_embedded.rs",
+      "crates/pi-durable/tests/telemetry_schema.rs"
      ],
      "tier": "tested"
     },
@@ -5965,7 +5955,7 @@
      "class": "mapped",
      "evidence": [
       "crates/pi-durable/tests/misc_upstream.rs",
-      "crates/pi-durable/tests/harness.rs"
+      "crates/pi-durable/tests/default_retention.rs"
      ],
      "tier": "tested"
     },
@@ -6078,7 +6068,7 @@
      "class": "mapped",
      "evidence": [
       "crates/pi-durable/tests/misc_upstream.rs",
-      "crates/pi-durable/tests/generation_runtime.rs"
+      "crates/pi-durable/tests/default_retention.rs"
      ],
      "tier": "tested"
     },
@@ -6353,8 +6343,8 @@
      "rust": "crates/pi-durable/src/storage/memory.rs::MemoryStorage",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable-jsrt/tests/session_embedded.rs",
-      "crates/pi-durable/tests/telemetry_schema.rs"
+      "crates/pi-durable-jsrt/tests/harness_embedded.rs",
+      "crates/pi-durable-jsrt/tests/session_embedded.rs"
      ],
      "tier": "tested"
     },
@@ -6441,7 +6431,7 @@
     {
      "name": "ConversationId",
      "kind": "reexport-type",
-     "rust": "crates/pi-durable/src/testing/storage_benchmark.rs::ConversationId",
+     "rust": "crates/pi-durable/src/entries.rs::ConversationId",
      "class": "mapped",
      "evidence": [
       "crates/pi-durable/tests/misc_upstream.rs",
@@ -7228,11 +7218,9 @@
      "tier": "tested"
     }
    ],
-   "missing": [
-    "DEFAULT_HARNESS_IDENTITY: public item default_harness_identity is exercised only through other source (crates/pi-durable/src/harness/mod.rs); no test names it"
-   ],
-   "verdict": "partial",
-   "reason": "1 item(s) lack native tests/items"
+   "missing": [],
+   "verdict": "verified",
+   "reason": "Every export maps to a native item or is justified as JS-only; value-level items are tested or used by tested paths."
   },
   {
    "reference": "packages/durable/src/search.ts",
@@ -7626,8 +7614,10 @@
      "kind": "interface",
      "rust": "crates/pi-durable/src/storage/memory.rs::PreparedMemoryCommit",
      "class": "mapped",
-     "evidence": "type; no behaviour of its own",
-     "tier": "type"
+     "evidence": [
+      "crates/pi-durable/examples/support/memory_bridge.rs"
+     ],
+     "tier": "tested"
     },
     {
      "name": "MemoryStorage",
@@ -7635,8 +7625,8 @@
      "rust": "crates/pi-durable/src/storage/memory.rs::MemoryStorage",
      "class": "mapped",
      "evidence": [
-      "crates/pi-durable-jsrt/tests/session_embedded.rs",
-      "crates/pi-durable/tests/telemetry_schema.rs"
+      "crates/pi-durable-jsrt/tests/harness_embedded.rs",
+      "crates/pi-durable-jsrt/tests/session_embedded.rs"
      ],
      "tier": "tested"
     }
@@ -8718,6 +8708,7 @@
      "rust": "crates/pi-durable/src/tools/image_processor.rs::ImageProcessor",
      "class": "mapped",
      "evidence": [
+      "crates/pi-durable/tests/exported_constants.rs",
       "crates/pi-durable/examples/support/builtin_bridge.rs"
      ],
      "tier": "tested"
@@ -8978,6 +8969,7 @@
      "rust": "crates/pi-durable/src/tools/image_processor.rs::ImageProcessor",
      "class": "mapped",
      "evidence": [
+      "crates/pi-durable/tests/exported_constants.rs",
       "crates/pi-durable/examples/support/builtin_bridge.rs"
      ],
      "tier": "tested"

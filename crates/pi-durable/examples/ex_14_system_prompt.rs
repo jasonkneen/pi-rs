@@ -15,7 +15,10 @@ fn section_extension(name: &str, sections: Vec<NativeSection>) -> Arc<Ext> {
 }
 
 /// Every `pi.system` entry of a conversation, oldest first, as wire JSON.
-async fn system_entries(conversation: &Conversation, context: &Context) -> Result<Vec<serde_json::Value>> {
+async fn system_entries(
+    conversation: &Conversation,
+    context: &Context,
+) -> Result<Vec<serde_json::Value>> {
     let page = conversation
         .entries(ConversationEntryQuery::default(), 20, None, context)
         .await?;
@@ -69,25 +72,31 @@ async fn main() -> Result<()> {
         "agents-md",
         vec![section(
             "agents_md",
-            Arc::new(|_, _| Box::pin(async { Ok(Some("Run npm run check after changes.".into())) })),
+            Arc::new(|_, _| {
+                Box::pin(async { Ok(Some("Run npm run check after changes.".into())) })
+            }),
             SectionOptions::default(),
         )],
     );
     // Another extension decorates a section by key without replacing it.
     let mut terse = define_extension(Ext::new("terse"));
-    terse.wraps.push(wrap_section("preamble", |preamble: Arc<NativeSection>| {
-        let inner = preamble.render.clone();
-        Ok(Arc::new(NativeSection {
-            key: preamble.key.clone(),
-            tagged: preamble.tagged,
-            render: Arc::new(move |input, context| {
-                let rendered = inner(input, context);
-                Box::pin(async move {
-                    Ok(rendered.await?.map(|text| format!("{text} Be terse.").into()))
-                })
-            }),
-        }))
-    }));
+    terse
+        .wraps
+        .push(wrap_section("preamble", |preamble: Arc<NativeSection>| {
+            let inner = preamble.render.clone();
+            Ok(Arc::new(NativeSection {
+                key: preamble.key.clone(),
+                tagged: preamble.tagged,
+                render: Arc::new(move |input, context| {
+                    let rendered = inner(input, context);
+                    Box::pin(async move {
+                        Ok(rendered
+                            .await?
+                            .map(|text| format!("{text} Be terse.").into()))
+                    })
+                }),
+            }))
+        }));
 
     let registry = create_registry::<NativeTool, NativeSection>()?;
     registry.install(coding)?;
@@ -96,10 +105,14 @@ async fn main() -> Result<()> {
     let mut options = HarnessOptions::new(registry, models);
     // The environment follows each conversation's agent `cwd`.
     options.env = Some(Arc::new(|target, _| {
-        let cwd = target.cwd.map(|cwd| cwd.to_string()).unwrap_or_else(|| "/".into());
+        let cwd = target
+            .cwd
+            .map(|cwd| cwd.to_string())
+            .unwrap_or_else(|| "/".into());
         Box::pin(async move {
-            Ok(Some(Arc::new(NativeExecutionEnv::new(cwd).map_err(|error| Error::message(error.to_string()))?)
-                as Arc<dyn ExecutionEnv>))
+            Ok(Some(Arc::new(
+                NativeExecutionEnv::new(cwd).map_err(|error| Error::message(error.to_string()))?,
+            ) as Arc<dyn ExecutionEnv>))
         })
     }));
     let harness = Harness::open(Arc::new(MemoryStorage::new()), options, &context).await?;
@@ -153,17 +166,24 @@ async fn main() -> Result<()> {
     );
     assert_eq!(sub_prompt.len(), 1);
     let sections = sub_prompt[0]["sections"].as_object().expect("sections");
-    assert!(!sections.contains_key("agents_md"), "the subagent deselected AGENTS.md");
+    assert!(
+        !sections.contains_key("agents_md"),
+        "the subagent deselected AGENTS.md"
+    );
     assert_eq!(sections["preamble"], "You are a coding agent. Be terse.");
     assert_eq!(sections["cwd"], "<cwd>\n/repo\n</cwd>");
     assert_eq!(
         sections["instructions"],
         "<instructions>\nOnly read; never edit files.\n</instructions>"
     );
-    assert_eq!(sections.keys().next_back().map(String::as_str), Some("instructions"));
+    assert_eq!(
+        sections.keys().next_back().map(String::as_str),
+        Some("instructions")
+    );
 
     // When a section's output changes, the next request appends only the change.
-    root.configure(obj(r#"{"cwd":"/repo/packages"}"#), &context).await?;
+    root.configure(obj(r#"{"cwd":"/repo/packages"}"#), &context)
+        .await?;
     root.submit(SubmissionDraft::input("Now the package."), &context)
         .await?
         .wait(&context)

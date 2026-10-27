@@ -2,6 +2,9 @@
 //! overrides, extendResources). Extension and theme cases live with the extension loader and
 //! theme modules.
 
+// Tests hold `TEST_ENV_LOCK` across awaits to serialize process-global env changes.
+#![allow(clippy::await_holding_lock)]
+
 use super::*;
 use crate::core::source_info::{CreateSyntheticSourceInfoOptions, create_synthetic_source_info};
 use std::path::PathBuf;

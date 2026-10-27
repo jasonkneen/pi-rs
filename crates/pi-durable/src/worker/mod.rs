@@ -3,28 +3,14 @@
 //! same logic runs against Cloudflare's JavaScript storage (`js`, wasm32 with the
 //! `cloudflare` feature) and against in-process hosts in tests.
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use crate::harness::scheduler::Wake;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::timers::{DisarmTimer, SetTimer, TimerCallback, native_timer};
 use crate::{JsonValue, Result, storage::StorageFuture};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
-
-/// What the scheduler reports it needs: work that can run now, and the earliest sleep.
-/// On wasm32 the Harness is not built yet, so the type is declared here with the same fields.
-#[cfg(target_arch = "wasm32")]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Wake {
-    pub active: bool,
-    pub at: Option<f64>,
-}
 
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 pub mod js;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod session;
-#[cfg(not(target_arch = "wasm32"))]
 pub use session::{DurableObjectHost, WakeSession};
 
 /// Recovery heartbeat while work can run: an alarm this far ahead restarts an
@@ -77,7 +63,6 @@ pub async fn arm_fallback(alarms: &dyn AlarmHost, now: f64) -> Result<()> {
 /// Timers for Workers: a timer that would only serve background work (retention
 /// of idle documents and contexts) is declined, because a pending timer keeps an
 /// object from being evicted. Foreground timers run.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn workers_timer() -> SetTimer {
     Arc::new(
         |callback: TimerCallback, delay_ms: f64, background: bool| -> Option<DisarmTimer> {

@@ -241,7 +241,7 @@ pub type FileOpener =
 pub(crate) fn file_job<T: Send + 'static>(
     future: impl Future<Output = FileResult<T>> + Send + 'static,
 ) -> FileFuture<T> {
-    let task = pi_ai::utils::wasm::spawn(future);
+    let task = pi_chord::rt::spawn(future);
     Box::pin(async move {
         task.await
             .map_err(|error| FileError::new(FileErrorCode::Unknown, error.to_string(), None))?

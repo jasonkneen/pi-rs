@@ -107,6 +107,14 @@ impl Dispatch for SessionDispatch {
   `take(i)`, `string(i) -> &JsonString`, `text(i) -> String` (lossy), `f64(i)`, `bool(i)`,
   `handle(i) -> JsHandle`, `native::<T>(i) -> Arc<T>`; wrong types fail with `TypeError: argument i must be …`.
 
+Environment, tools, images and testing (`src/dispatch/{env,tools,images,testing}.rs`) dispatch
+directly rather than through the in-process stock Hub (`dispatch/transport.rs`): they call the
+same pi-durable functions as `examples/env_stock_bridge.rs`/`support/builtin_bridge.rs` (shared
+error-code strings live in pi-durable: `FileErrorCode`/`ExecutionErrorCode::{as_str, from_name}`),
+and the Hub's strict-JSON frames with base64 bytes would cost a serialization and a pump round
+trip per file operation where Boa is already the bottleneck. A JS `ExecutionEnv` reaches native
+code as `dispatch::env::js_env(&describeEnv(env))` (`pi-durable:internal/env/port`).
+
 ## 5. Values (`HostValue`)
 
 No `serde_json` anywhere on this path; strings are UTF-16 code units (`pi_json::strict::JsonString`).
@@ -313,7 +321,11 @@ CARGO_TARGET_DIR=… cargo run -p pi-durable-jsrt --example embedded_stock -- <p
   (a per-mode temp dir); the parent sums them into the mode's `native.calls`
   (`native.children`, `native.childMethods` in the report).
 - A mode passes only if: it loaded, `success`, no uncaught errors, ≥1 test, passed + skipped/todo
-  = total, ≥1 native host call, no unapplied mocks. Exit 0 iff every mode passes.
+  = total, ≥1 native host call (except files listed in `NO_NATIVE` with a reason, e.g. the
+  type-level `harness-telemetry-options.test.ts`), no unapplied mocks. Exit 0 iff every mode passes.
+- Timing-heavy suites (`harness-ownership`, `harness-scheduler-retention`, the 150-step
+  `harness-context` case) need an optimized build, like their stock gates (`--release`):
+  `CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --release -p pi-durable-jsrt --example embedded_stock`.
 - Prints failures, then one line per mode:
   `Embedded <suite> retention=<default|ms>: P/T passed, F failed, S skipped, U uncaught; native calls=N (M methods)[ FAILED]`.
 - Report (default `/tmp/pi-durable-embedded-<pkg>-<file>-report.json`, e.g.
@@ -342,3 +354,48 @@ CARGO_TARGET_DIR=… cargo run -p pi-durable-jsrt --example embedded_stock -- <p
 - Runner on `packages/chord/test/output.test.ts`: 21/21 passed, 0 uncaught, 55182 native calls.
 - `cargo test -p pi-jsrt --test node_sqlite` (3), `--test test_controls` (4); full `cargo test -p pi-jsrt` green.
 - `cargo clippy -p pi-durable-jsrt -p pi-jsrt --all-targets -- -D warnings` clean; `cargo fmt -p pi-durable-jsrt --check` clean.
+
+## 11. The shared durable service (`transport.*`, chunk D1)
+
+Harness, Session, storages, tools and codemode all run on **one** in-process service: the stock
+gate's `Hub` (`crates/pi-durable/examples/task_stock_bridge.rs` + `examples/support/*`), included by
+`src/dispatch/transport.rs` via `#[path]`, so the process gate and the embedded package exercise the
+same Rust. Do not re-host its methods in another dispatch group.
+
+- Rust: `task_stock_bridge.rs` exposes `new_hub(output)`, `spawn_lane`, `receive`, `close_input`;
+  its `main` keeps the stdio loop. Hub options added for the embedded binding are opt-in request
+  fields (`aliased: true` on `runtimeContext`/`conversationContext` returns views with message
+  aliasing), so the stock adapters are unaffected.
+- JS: `pi-durable:internal/transport` exports `nativeTransport` and `failure` with the API of
+  `scripts/stock/durable-native-transport.mjs` (`request`, `requestAdmitted`, `sync`, `register`,
+  `error`, `afterCallback`, `event`, `notify`, `crashActor`, `actorRuntime`, `contextAdapter`, …).
+  Frames are strict-JSON text both ways (lossless). The service's frames reach JS through a queue:
+  `JsRuntime::post_task` pumps it when the JS thread is idle (never via tokio, whose workers may all
+  wait on synchronous callbacks), and `transport.wait` drains it while a `sync` request blocks.
+  `PI_DURABLE_NATIVE_TRACE=1` (`…_DETAIL=1`) traces every frame to stderr with a timestamp.
+- Shared glue: `pi-durable:internal/handles` (`handle`, `valueHandle`, `objectFor`,
+  `temporaryHandle`, `describeTask`, `describeDoc`, `mark*`), `pi-durable:internal/settings`,
+  `pi-durable:internal/telemetry` (`describeTelemetry`; installs the context adapter),
+  `pi-durable:internal/env-signals` (`environmentContext`), `pi-durable:internal/native-storage`
+  (`registerNativeStorage(kind, lookup)`, `nativeStorageHandle(kind, storage)`: native storages
+  register so a Harness/Session hands them to the service directly instead of through JS callbacks
+  — required, or a sync request waiting behind a commit that needs a JS storage callback deadlocks).
+- Harness glue: `pi-durable:internal/harness` (the public names `js/index.js` re-exports),
+  `pi-durable:internal/harness-service` (port of `durable-task-adapter.mjs`: `Harness`,
+  `watchEvents`, `conversationViews`, `transport`, `runtime`, `invokeCodemodeGlobal`, the Session
+  binding it installs into `session.js`, and every host callback), `pi-durable:internal/registry`
+  (`createRegistry`, `resolveAgent`, `resolveSettings`, `agentHooks`, `sectionExtension`,
+  `toolExtension`, `hydrateAgent`, `snapshot`), upstream-path modules under
+  `internal/src/durable/harness/*` (agent, compaction, context, define, events, generation, harness,
+  inbox, live, native-task, prompt, provider, registry, telemetry, tool, usage, view) and
+  `internal/src/durable/timers.js` (`nativeTimer`, `hostTimers`).
+- Semantics kept from upstream: built-in generation/tool/compaction tasks always run natively (JS
+  shells keep name/version/initial/migrate/phase names); without `HarnessOptions.setTimer`, timers
+  are armed with JS `setTimeout` (so fake timers see them); without `HarnessOptions.now` the native
+  clock is used while `Date.now` is the builtin and `Date.now` is called through when it has been
+  replaced at open (fake timers); context views come back with entries, contributions and messages
+  frozen and `messages` aliasing `contributions`.
+- pi-ai: the glue imports `mergeClientIdentity`, `withClientIdentity`, `validateToolArguments` and
+  `uuidv7` from `@earendil-works/pi-ai` (root). The runner routes `@earendil-works/pi-ai[/…]` and
+  `@earendil-works/pi-telemetry` to their pinned `src/` (their `dist/` is stale); an embedder
+  provides `@earendil-works/pi-ai` (pi-coding-agent's glue).

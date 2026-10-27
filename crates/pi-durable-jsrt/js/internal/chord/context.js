@@ -53,11 +53,14 @@ class ChordContext {
   #native;
   #signal;
   #telemetry;
+  /** A foreign (non-Chord) Context this one derives from: keys it does not bind resolve there. */
+  #foreign;
 
-  constructor(native, signal, telemetry) {
+  constructor(native, signal, telemetry, foreign) {
     this.#native = native;
     this.#signal = signal;
     this.#telemetry = telemetry;
+    this.#foreign = foreign;
   }
 
   get abortSignal() {
@@ -70,7 +73,9 @@ class ChordContext {
 
   value(key) {
     const native = nativeKey(key, false);
-    return native === undefined ? undefined : call("context.value", this.#native, native);
+    const bound = native === undefined ? undefined : call("context.value", this.#native, native);
+    if (bound !== undefined) return bound[0];
+    return this.#foreign?.value(key);
   }
 
   toString() {
@@ -85,6 +90,9 @@ class ChordContext {
   }
   static telemetrySpan(context) {
     return context.#telemetry;
+  }
+  static foreign(context) {
+    return context.#foreign;
   }
   static is(context) {
     return context !== null && typeof context === "object" && #native in context;
@@ -125,23 +133,29 @@ export function createContextKey(description) {
   return Object.freeze({ token: Symbol(description) });
 }
 
+/** `[native, signal, telemetry, foreign]` of a parent context; a foreign Context keeps its values. */
 function parts(context) {
   if (ChordContext.is(context)) {
-    return [ChordContext.native(context), ChordContext.signal(context), ChordContext.telemetrySpan(context)];
+    return [
+      ChordContext.native(context),
+      ChordContext.signal(context),
+      ChordContext.telemetrySpan(context),
+      ChordContext.foreign(context),
+    ];
   }
-  return [nativeContext(context), context.abortSignal, context.telemetry];
+  return [nativeContext(context), context.abortSignal, context.telemetry, context];
 }
 
 /** Derive a context containing one additional or replaced value. */
 export function withContextValue(key, value, parent) {
-  const [native, signal, telemetry] = parts(parent);
-  return new ChordContext(call("context.withValue", native, nativeKey(key, true), ref(value)), signal, telemetry);
+  const [native, signal, telemetry, foreign] = parts(parent);
+  return new ChordContext(call("context.withValue", native, nativeKey(key, true), ref(value)), signal, telemetry, foreign);
 }
 
 /** Derive an explicit telemetry parent without changing cancellation or application values. */
 export function withTelemetry(telemetry, context) {
-  const [native, signal] = parts(context);
-  return new ChordContext(call("context.withValue", native, nativeKey(TELEMETRY_KEY, true), ref(telemetry)), signal, telemetry);
+  const [native, signal, , foreign] = parts(context);
+  return new ChordContext(call("context.withValue", native, nativeKey(TELEMETRY_KEY, true), ref(telemetry)), signal, telemetry, foreign);
 }
 
 /** Run a child span with a derived context whose telemetry member is that span. */
@@ -151,15 +165,15 @@ export function traceIn(options, fn, context) {
 
 /** Derive a context cancelled by either the parent signal or the supplied signal. */
 export function withAbortSignal(signal, context) {
-  const [native, parentSignal, telemetry] = parts(context);
+  const [native, parentSignal, telemetry, foreign] = parts(context);
   const combined = parentSignal === undefined ? signal : AbortSignal.any([parentSignal, signal]);
-  return new ChordContext(mirrorSignal(native, signal), combined, telemetry);
+  return new ChordContext(mirrorSignal(native, signal), combined, telemetry, foreign);
 }
 
 /** Derive a context retaining all values except caller cancellation. */
 export function withoutAbortSignal(context) {
-  const [native, , telemetry] = parts(context);
-  return new ChordContext(call("context.withoutAbortSignal", native), undefined, telemetry);
+  const [native, , telemetry, foreign] = parts(context);
+  return new ChordContext(call("context.withoutAbortSignal", native), undefined, telemetry, foreign);
 }
 
 /** Derive an independently cancellable child context. */

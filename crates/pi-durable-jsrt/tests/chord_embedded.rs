@@ -210,3 +210,21 @@ async fn a_js_context_crosses_to_rust_with_its_cancellation() {
         })
     );
 }
+
+#[tokio::test]
+async fn contexts_derived_from_a_foreign_context_keep_its_values() {
+    let (value, _host) = run(r#"
+        import { createContextKey, withContextValue, withoutAbortSignal, withAbortSignal } from "@earendil-works/chord/context";
+        export async function run() {
+            const outer = createContextKey("outer");
+            const inner = createContextKey("inner");
+            const foreign = { abortSignal: undefined, telemetry: undefined, value: (key) => (key === outer ? "from-foreign" : undefined) };
+            const derived = withoutAbortSignal(withContextValue(inner, undefined, withAbortSignal(new AbortController().signal, foreign)));
+            return { outer: derived.value(outer), innerBound: derived.value(inner) === undefined, signal: derived.abortSignal === undefined };
+        }
+    "#).await;
+    assert_eq!(
+        value,
+        json!({ "outer": "from-foreign", "innerBound": true, "signal": true })
+    );
+}

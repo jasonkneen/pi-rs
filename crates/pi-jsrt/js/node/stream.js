@@ -610,6 +610,7 @@ class Writable extends Stream {
     }
     st.destroyed = true;
     if (this._readableState) this._readableState.destroyed = true;
+    if (typeof this._emitCloseW !== "function") globalThis.process.stderr.write(`[stream-debug] ${this.constructor?.name} ${Object.getPrototypeOf(this)?.constructor?.name} ${new Error().stack}\n`);
     this._destroy(err ?? null, (e) => {
       nextTick(() => {
         if (e) {

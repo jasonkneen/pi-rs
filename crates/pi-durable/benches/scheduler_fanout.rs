@@ -13,27 +13,41 @@ use support::*;
 async fn run(calls: usize) -> Result<(u128, u64)> {
     let (models, faux) = faux(fast());
     let registry = registry();
-    let leaf = tool("leaf", "Return at once", r#"{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}"#, |_, _, _| {
-        Box::pin(async { Ok(text_result("ok")) })
-    });
-    let fan = tool("fan", "Call leaf in parallel", r#"{"type":"object","properties":{"count":{"type":"number"}},"required":["count"]}"#, |args, api, context| {
-        Box::pin(async move {
-            let count = sj(args.value())["count"].as_u64().unwrap_or(0);
-            let results = futures::future::join_all((0..count).map(|n| {
-                api.execute_tool(
-                    "leaf",
-                    object(&json!({"n": n}).to_string()),
-                    &context,
-                    NestedCallOptions { progress: Some(false), ..Default::default() },
-                )
-            }))
-            .await;
-            let failed = results.iter().filter(|result| !matches!(result, Ok(result) if !result.is_error)).count();
-            let mut result = text_result(&format!("{failed} failed"));
-            result.is_error = Some(failed > 0);
-            Ok(result)
-        })
-    });
+    let leaf = tool(
+        "leaf",
+        "Return at once",
+        r#"{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}"#,
+        |_, _, _| Box::pin(async { Ok(text_result("ok")) }),
+    );
+    let fan = tool(
+        "fan",
+        "Call leaf in parallel",
+        r#"{"type":"object","properties":{"count":{"type":"number"}},"required":["count"]}"#,
+        |args, api, context| {
+            Box::pin(async move {
+                let count = sj(args.value())["count"].as_u64().unwrap_or(0);
+                let results = futures::future::join_all((0..count).map(|n| {
+                    api.execute_tool(
+                        "leaf",
+                        object(&json!({"n": n}).to_string()),
+                        &context,
+                        NestedCallOptions {
+                            progress: Some(false),
+                            ..Default::default()
+                        },
+                    )
+                }))
+                .await;
+                let failed = results
+                    .iter()
+                    .filter(|result| !matches!(result, Ok(result) if !result.is_error))
+                    .count();
+                let mut result = text_result(&format!("{failed} failed"));
+                result.is_error = Some(failed > 0);
+                Ok(result)
+            })
+        },
+    );
     let mut extension = Ext::new("bench");
     extension.tools.push(Arc::new(leaf));
     extension.tools.push(Arc::new(fan));
@@ -42,9 +56,16 @@ async fn run(calls: usize) -> Result<(u128, u64)> {
     let context = ctx();
     let harness = Harness::open(storage, HarnessOptions::new(registry, models), &context).await?;
     let root = harness.root(root_options(), &context).await?;
-    faux.set_responses(vec![call("fan", json!({"count": calls}), "fan"), answer("done")]);
+    faux.set_responses(vec![
+        call("fan", json!({"count": calls}), "fan"),
+        answer("done"),
+    ]);
     let started = Instant::now();
-    let settled = root.submit(SubmissionDraft::input("go"), &context).await?.wait(&context).await?;
+    let settled = root
+        .submit(SubmissionDraft::input("go"), &context)
+        .await?
+        .wait(&context)
+        .await?;
     if settled.as_record().state.status() != SubmissionStatus::Done {
         return Err(bench_err("run did not finish"));
     }
@@ -61,7 +82,13 @@ async fn main() -> Result<()> {
     println!("calls | ms     | commits | ms per call");
     for calls in sizes(&[250, 500, 1000, 2000, 4000], &[50, 100]) {
         let (ms, commits) = run(calls).await?;
-        println!("{:<5} | {:<6} | {:<7} | {:.2}", calls, ms, commits, ms as f64 / calls as f64);
+        println!(
+            "{:<5} | {:<6} | {:<7} | {:.2}",
+            calls,
+            ms,
+            commits,
+            ms as f64 / calls as f64
+        );
     }
     Ok(())
 }

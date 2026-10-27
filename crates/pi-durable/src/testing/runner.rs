@@ -31,7 +31,7 @@ pub async fn run_storage_conformance(
     let mut failures = Vec::new();
     for case in &cases {
         let run = case.run_with(with_storage);
-        match tokio::time::timeout(DEFAULT_CASE_TIMEOUT, run).await {
+        match pi_chord::rt::timeout(DEFAULT_CASE_TIMEOUT, run).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => failures.push(format!("  {}: {error}", case.name)),
             Err(_) => failures.push(format!("  {}: timed out", case.name)),
@@ -50,7 +50,7 @@ pub async fn run_env_conformance(
     let mut failures = Vec::new();
     for case in &cases {
         let limit = case.timeout.unwrap_or(DEFAULT_CASE_TIMEOUT);
-        match tokio::time::timeout(limit, case.run()).await {
+        match pi_chord::rt::timeout(limit, case.run()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => failures.push(format!("  {}: {error}", case.name)),
             Err(_) => failures.push(format!("  {}: timed out", case.name)),

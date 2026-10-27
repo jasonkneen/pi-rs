@@ -1267,7 +1267,7 @@ impl TaskScheduler {
     }
     fn defer_blocked_notification(&self) {
         let scheduler = self.clone();
-        pi_ai::utils::wasm::spawn(async move {
+        pi_chord::rt::spawn(async move {
             tokio::task::yield_now().await;
             scheduler.notify_blocked();
         });
@@ -2429,7 +2429,7 @@ impl TaskScheduler {
         // A foreground deadline is pending work. Retain the scheduler outside
         // its own timer state, so runtime shutdown can drop this owner too.
         let owner = self.clone();
-        pi_ai::utils::wasm::spawn(async move {
+        pi_chord::rt::spawn(async move {
             let _owner = owner;
             let _ = released.await;
         });
@@ -2913,7 +2913,7 @@ impl TaskDriver for Driver {
         watches.insert(id, watch.clone());
         drop(watches);
         let invocation = Arc::downgrade(&self.invocation);
-        pi_ai::utils::wasm::spawn(async move {
+        pi_chord::rt::spawn(async move {
             watch.closed().await;
             if let Some(invocation) = invocation.upgrade() {
                 invocation.watches.lock().shift_remove(&id);

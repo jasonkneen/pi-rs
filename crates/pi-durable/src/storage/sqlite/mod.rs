@@ -20,14 +20,14 @@ pub mod cloudflare_js;
 pub mod migrations;
 pub mod schema;
 pub use migrations::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub use pi_chord::sqlite::{
+    NativeSqliteDatabase, NativeSqliteDatabaseOptions, open_native_sqlite_database,
+};
 pub use pi_chord::sqlite::{
     SqliteDatabase, SqliteDatabaseExt, SqliteError, SqliteExecutor, SqliteFuture, SqliteRow,
     SqliteValue,
     cloudflare::{DurableObjectSqliteDatabase, DurableObjectSqliteStorage},
-};
-#[cfg(not(target_arch = "wasm32"))]
-pub use pi_chord::sqlite::{
-    NativeSqliteDatabase, NativeSqliteDatabaseOptions, open_native_sqlite_database,
 };
 pub use schema::*;
 

@@ -36,8 +36,14 @@ async fn run(kind: &str, n: usize) -> Result<f64> {
         |_, _, _| false,
     ))?;
     let journal_lean = define_doc(
-        DocDefinition::new("bench.journal-lean", 1, SessionScope, || Ok(Journal::default()), |_, _, _| false)
-            .never_checkpoint(),
+        DocDefinition::new(
+            "bench.journal-lean",
+            1,
+            SessionScope,
+            || Ok(Journal::default()),
+            |_, _, _| false,
+        )
+        .never_checkpoint(),
     )?;
     let member = define_doc_family(DocFamilyDefinition::new(
         "bench.member",
@@ -57,15 +63,26 @@ async fn run(kind: &str, n: usize) -> Result<f64> {
         |_, _, _| false,
     ))?;
     let raw_lean = define_doc(
-        DocDefinition::new("bench.raw-lean", 1, SessionScope, || Ok(object(r#"{"entries":[]}"#)), |_, _, _| false)
-            .never_checkpoint(),
+        DocDefinition::new(
+            "bench.raw-lean",
+            1,
+            SessionScope,
+            || Ok(object(r#"{"entries":[]}"#)),
+            |_, _, _| false,
+        )
+        .never_checkpoint(),
     )?;
     let session = Session::new(Arc::new(MemoryStorage::new()), Default::default());
     let context = ctx();
     let started = Instant::now();
     for i in 0..n {
-        let (journal, member, raw, journal_lean, raw_lean) =
-            (journal.clone(), member.clone(), raw.clone(), journal_lean.clone(), raw_lean.clone());
+        let (journal, member, raw, journal_lean, raw_lean) = (
+            journal.clone(),
+            member.clone(),
+            raw.clone(),
+            journal_lean.clone(),
+            raw_lean.clone(),
+        );
         let kind = kind.to_string();
         session
             .commit(
@@ -73,14 +90,31 @@ async fn run(kind: &str, n: usize) -> Result<f64> {
                     if kind == "raw" || kind == "raw-lean" {
                         let raw = if kind == "raw" { &raw } else { &raw_lean };
                         // Explicit operations on the untyped document: no typed round trip.
-                        let draft = tx.doc(&raw, ()).await?;
-                        let len = draft.read()?.get(&JsonString::from("entries")).and_then(|v| v.as_array().map(Vec::len)).unwrap_or(0);
+                        let draft = tx.doc(raw, ()).await?;
+                        let len = draft
+                            .read()?
+                            .get(&JsonString::from("entries"))
+                            .and_then(|v| v.as_array().map(Vec::len))
+                            .unwrap_or(0);
                         let item = json(&format!(r#"{{"key":"c{i}","issued":{i},"at":{i}}}"#));
-                        draft.apply_ops(&[pi_chord::delta::Op::Splice(vec!["entries".into()], len, 0, vec![item])])
+                        draft.apply_ops(&[pi_chord::delta::Op::Splice(
+                            vec!["entries".into()],
+                            len,
+                            0,
+                            vec![item],
+                        )])
                     } else if kind == "array" || kind == "array-lean" {
-                        let journal = if kind == "array" { &journal } else { &journal_lean };
+                        let journal = if kind == "array" {
+                            &journal
+                        } else {
+                            &journal_lean
+                        };
                         tx.doc(journal, ()).await?.update(|doc| {
-                            doc.entries.push(Item { key: format!("c{i}"), issued: i, at: i });
+                            doc.entries.push(Item {
+                                key: format!("c{i}"),
+                                issued: i,
+                                at: i,
+                            });
                             Ok(())
                         })
                     } else {

@@ -493,7 +493,7 @@ pub(crate) async fn gaxios_send(
             }
         };
         if should_retry {
-            tokio::time::sleep(std::time::Duration::from_millis(gaxios_retry_delay_ms(attempt))).await;
+            crate::utils::wasm::sleep(std::time::Duration::from_millis(gaxios_retry_delay_ms(attempt))).await;
             attempt += 1;
         }
     }
@@ -796,7 +796,7 @@ async fn run_executable(command: &str, timeout_millis: u64, env: &[(String, Stri
         out.extend_from_slice(&err);
         anyhow::Ok((status, String::from_utf8_lossy(&out).into_owned()))
     };
-    let (status, output) = match tokio::time::timeout(Duration::from_millis(timeout_millis), run).await {
+    let (status, output) = match crate::utils::wasm::timeout(Duration::from_millis(timeout_millis), run).await {
         Ok(result) => result?,
         Err(_) => anyhow::bail!("The executable failed to finish within the timeout specified."),
     };

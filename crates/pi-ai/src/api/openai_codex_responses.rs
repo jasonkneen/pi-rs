@@ -12,7 +12,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use base64::Engine;
 use futures::{FutureExt, SinkExt, StreamExt};
@@ -289,11 +290,11 @@ async fn sleep(ms: f64, signal: Option<&CancellationToken>) -> anyhow::Result<()
             }
             tokio::select! {
                 _ = signal.cancelled() => Err(aborted_error()),
-                _ = tokio::time::sleep(duration) => Ok(()),
+                _ = crate::utils::wasm::sleep(duration) => Ok(()),
             }
         }
         None => {
-            tokio::time::sleep(duration).await;
+            crate::utils::wasm::sleep(duration).await;
             Ok(())
         }
     }
@@ -1069,7 +1070,7 @@ fn close_websocket_silently(socket: WsStream, code: u16, reason: &str) {
             code: CloseCode::from(code),
             reason: reason.into(),
         };
-        let _ = tokio::time::timeout(Duration::from_secs(5), socket.close(Some(frame))).await;
+        let _ = crate::utils::wasm::timeout(Duration::from_secs(5), socket.close(Some(frame))).await;
     };
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
         handle.spawn(close);
@@ -1149,7 +1150,7 @@ fn schedule_session_websocket_expiry(session_id: String, account_id: String, ent
         return;
     };
     handle.spawn(async move {
-        tokio::time::sleep(Duration::from_millis(SESSION_WEBSOCKET_CACHE_TTL_MS)).await;
+        crate::utils::wasm::sleep(Duration::from_millis(SESSION_WEBSOCKET_CACHE_TTL_MS)).await;
         let socket = {
             let mut guard = entry.lock();
             if guard.busy || guard.idle_generation != generation {
@@ -1314,7 +1315,7 @@ async fn connect_websocket(
     };
     let timeout = async {
         if connect_timeout_ms > 0 {
-            tokio::time::sleep(Duration::from_millis(connect_timeout_ms)).await;
+            crate::utils::wasm::sleep(Duration::from_millis(connect_timeout_ms)).await;
         } else {
             std::future::pending::<()>().await;
         }
@@ -1560,7 +1561,7 @@ async fn read_websocket_event(
         let next = socket.next();
         let timeout = async {
             match idle_timeout_ms.filter(|t| *t > 0) {
-                Some(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
+                Some(ms) => crate::utils::wasm::sleep(Duration::from_millis(ms)).await,
                 None => std::future::pending::<()>().await,
             }
         };
@@ -1788,7 +1789,7 @@ async fn send_sse_request(
         .send();
     let timeout = async {
         match http_timeout_ms.filter(|t| *t > 0) {
-            Some(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
+            Some(ms) => crate::utils::wasm::sleep(Duration::from_millis(ms)).await,
             None => std::future::pending::<()>().await,
         }
     };

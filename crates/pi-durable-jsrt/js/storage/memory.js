@@ -5,7 +5,7 @@
 // Session directly (`nativeMemoryHandle`); a subclass or an instance with own method overrides is
 // called through its JS methods, which reach the native store through `super`.
 import { nativeTransport } from "pi-durable:internal/transport";
-import { handle, objectFor } from "pi-durable:internal/handles";
+import { objectFor } from "pi-durable:internal/handles";
 
 const stores = new WeakMap();
 const methods = [
@@ -27,6 +27,14 @@ const methods = [
   "close",
 ];
 
+function deepFreeze(value) {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 function store(storage) {
   const held = stores.get(storage);
   if (held === undefined) throw new TypeError("Not a MemoryStorage");
@@ -37,6 +45,19 @@ function store(storage) {
 export class MemoryStorage {
   constructor() {
     stores.set(this, { id: nativeTransport.sync("memory.new") });
+  }
+
+  /**
+   * Validate `writes` as the commit at `seq` (default: the next) without applying it. The returned
+   * writes are the store's resolved, frozen copy; `apply()` commits them once and returns `seq`.
+   */
+  prepareCommit(writes, seq) {
+    const prepared = nativeTransport.sync("memory.prepare", { memory: store(this).id, writes, seq });
+    return {
+      seq: prepared.seq,
+      writes: deepFreeze(prepared.writes),
+      apply: () => nativeTransport.sync("memory.apply", { prepared: prepared.prepared }),
+    };
   }
 
   /** Whether `close()` ran; tests reopen a store by setting it back to `false`. */
@@ -55,10 +76,17 @@ for (const method of methods) {
     writable: true,
     value: function (...args) {
       const held = store(this);
-      const context = args.pop();
-      let adopt;
-      if (method === "commit") adopt = handle(args.splice(1, 1)[0]);
-      return nativeTransport.request("memory.call", { memory: held.id, operation: method, args, adopt }, context);
+      args.pop(); // the call context: memory operations take none
+      const adopt = method === "commit" ? args.splice(1, 1)[0] : undefined;
+      // Native memory operations complete when called (as upstream's do): run them now and
+      // settle in a microtask, after `adopt(seq)` for a commit.
+      try {
+        const { value, adopted } = nativeTransport.memoryCall({ memory: held.id, operation: method, args });
+        if (adopted !== undefined) adopt(adopted);
+        return Promise.resolve(value);
+      } catch (error) {
+        return Promise.reject(error);
+      }
     },
   });
 }

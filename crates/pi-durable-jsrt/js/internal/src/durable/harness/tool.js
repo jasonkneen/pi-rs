@@ -1,7 +1,6 @@
 // packages/durable/src/harness/tool.ts: the built-in tool task and its nested-call documents. The
 // task's phases (resolution, validation, hooks, execution, settlement, recovery) run in the native
-// scheduler of the hosted stock service; `NestedCallDoc`'s checkpoint policy is the native one.
-import { call } from "pi-durable:bridge";
+// scheduler of the hosted stock service.
 import { defineDocFamily } from "pi-durable:internal/src/durable/documents";
 import { nativeTask } from "pi-durable:internal/src/durable/harness/native-task";
 
@@ -13,7 +12,7 @@ export const NestedCallDoc = defineDocFamily({
   family: true,
   initial: () => ({}),
   // The document retires with its task.
-  checkpointWhen: (_value, _ops, info) => call("codemode.docCheckpoint", "pi.tool.nested-call", info.deltasSinceBase),
+  checkpointWhen: () => false,
 });
 
 /** Built-in tool task (`pi.tool`); its `call` and `execute` phases and `abort` run natively. */

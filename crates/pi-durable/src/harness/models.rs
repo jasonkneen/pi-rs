@@ -84,15 +84,17 @@ fn sanitize(value: Option<&mut JsonValue>) -> bool {
 struct Removed {
     text: bool,
     blocks: Vec<bool>,
+    sections: Vec<String>,
 }
 fn sanitize_text_blocks(content: Option<&mut JsonValue>) -> Removed {
     match content {
         Some(text @ JsonValue::String(_)) => Removed {
             text: sanitize(Some(text)),
-            blocks: Vec::new(),
+            ..Default::default()
         },
         Some(content) => Removed {
             text: false,
+            sections: Vec::new(),
             blocks: content
                 .as_array_mut()
                 .into_iter()
@@ -144,7 +146,17 @@ fn mark_removed(message: &mut pi_ai::Message, removed: &Removed) {
             }
         }
         Message::ToolResult(result) => mark_blocks(&mut result.content),
-        Message::System(_) => {}
+        Message::System(system) => {
+            match &mut system.content {
+                pi_ai::SystemContent::Text(_) => system.content_lone_surrogates_removed = removed.text,
+                pi_ai::SystemContent::Blocks(blocks) => {
+                    for (index, pi_ai::SystemTextBlock::Text(text)) in blocks.iter_mut().enumerate() {
+                        text.lone_surrogates_removed = removed_at(index);
+                    }
+                }
+            }
+            system.sections_lone_surrogates_removed = removed.sections.clone();
+        }
     }
 }
 /// Durable messages keep JavaScript strings; the SDK's request types are UTF8.
@@ -158,7 +170,11 @@ pub fn provider_messages(messages: &[Arc<JsonValue>], api: &str) -> Result<Vec<p
     messages
         .iter()
         .map(|message| {
-            if !sanitizing {
+            // Codex sends the leading system text as `instructions` without
+            // `sanitizeSurrogates`, so its system messages keep rejecting.
+            let unsanitized_system = api == pi_ai::types::known_api::OPENAI_CODEX_RESPONSES
+                && message["role"].string_equals("system");
+            if !sanitizing || unsanitized_system {
                 return wire::decode(message).map_err(Error::message);
             }
             let mut message = JsonValue::clone(message);
@@ -169,8 +185,10 @@ pub fn provider_messages(messages: &[Arc<JsonValue>], api: &str) -> Result<Vec<p
                     .get_mut(&JsonString::from("sections"))
                     .and_then(JsonValue::as_object_mut)
                 {
-                    for section in sections.values_mut() {
-                        sanitize(Some(section));
+                    for (name, section) in sections.iter_mut() {
+                        if sanitize(Some(section)) {
+                            removed.sections.push(name.to_string_lossy());
+                        }
                     }
                 }
             }
@@ -189,7 +207,7 @@ pub fn provider_token_limit(value: f64) -> Result<u64> {
 /// releases the watcher and cancels only this provider request.
 pub struct RequestScope {
     token: tokio_util::sync::CancellationToken,
-    watch: pi_ai::utils::wasm::JoinHandle<()>,
+    watch: pi_chord::rt::JoinHandle<()>,
 }
 impl RequestScope {
     pub fn new(
@@ -202,7 +220,7 @@ impl RequestScope {
             token.cancel();
         }
         let pending = token.clone();
-        let watch = pi_ai::utils::wasm::spawn(async move {
+        let watch = pi_chord::rt::spawn(async move {
             signal.cancelled().await;
             pending.cancel();
         });

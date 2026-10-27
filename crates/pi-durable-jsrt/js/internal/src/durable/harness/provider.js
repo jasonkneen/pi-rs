@@ -1,5 +1,5 @@
 // packages/durable/src/harness/provider.ts: `ProviderDoc`.
-import { uuidv7 } from "@earendil-works/pi-ai/utils/uuid";
+import { uuidv7 } from "@earendil-works/pi-ai";
 import { defineDoc } from "pi-durable:internal/src/durable/documents";
 
 /** Built-in provider state; every fork starts with a fresh identity instead of copying its parent. */

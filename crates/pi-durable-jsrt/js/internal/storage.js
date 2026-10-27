@@ -20,6 +20,15 @@ const arities = {
   scanDocuments: 3,
 };
 
+/** Upstream's SQLite and JSONL storages serialize writes with `JSON.stringify`; keep its cycle error. */
+export function assertAcyclic(value, seen = []) {
+  if (typeof value !== "object" || value === null) return;
+  if (seen.includes(value)) throw new TypeError("Converting circular structure to JSON");
+  seen.push(value);
+  for (const child of Object.values(value)) assertAcyclic(child, seen);
+  seen.pop();
+}
+
 function invoke(held, method, args, adopt) {
   if (held === undefined) return Promise.reject(new TypeError("Not an open native storage"));
   try {
@@ -34,6 +43,11 @@ export function storageMethods(Class, held) {
   const define = (name, value) =>
     Object.defineProperty(Class.prototype, name, { configurable: true, writable: true, value });
   define("commit", function (writes, adopt, _context) {
+    try {
+      assertAcyclic(writes);
+    } catch (error) {
+      return Promise.reject(error);
+    }
     return invoke(held(this), "commit", [writes], adopt);
   });
   define("entry", function (...args) {
