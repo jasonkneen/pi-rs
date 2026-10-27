@@ -242,6 +242,102 @@ struct HostTurns {
     acked: u64,
     /// Open phase turns by runtime handle, with the runtime's task and nesting depth.
     open: HashMap<u64, (TaskId, u64)>,
+    next_ticket: u64,
+    /// Tickets of parked steps, released oldest first.
+    parked: std::collections::BTreeSet<u64>,
+}
+enum Turn {
+    Open(u64, TaskId),
+    Close(u64),
+}
+impl HostTurns {
+    /// Only a plain acknowledgement (after a microtask drain) enables the gate: a host that
+    /// sends just the phase-turn brackets has not promised to acknowledge, and gating it would
+    /// park every step until a phase turn happened to open its task.
+    fn ack(&mut self, count: u64, turn: Option<Turn>, plain: bool) {
+        self.enabled |= plain;
+        self.acked = self.acked.max(count);
+        match turn {
+            Some(Turn::Open(runtime, task)) => self.open.entry(runtime).or_insert((task, 0)).1 += 1,
+            Some(Turn::Close(runtime)) => {
+                if let Some((_, depth)) = self.open.get_mut(&runtime) {
+                    *depth -= 1;
+                    if *depth == 0 {
+                        self.open.remove(&runtime);
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    /// A ticket and the frames written so far for a step that must wait, or `None` when the gate
+    /// is off.
+    fn park(&mut self) -> Option<(u64, u64)> {
+        if !self.enabled {
+            return None;
+        }
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.parked.insert(ticket);
+        Some((ticket, self.emitted))
+    }
+    /// Release a parked step when it may start: acknowledged and no older step still parked, or
+    /// its own task's phase turn is open, or the host is gone.
+    fn release(&mut self, ticket: u64, target: u64, task: TaskId, closed: bool) -> bool {
+        let oldest = self.parked.first() == Some(&ticket);
+        let turning = self.open.values().any(|(open, _)| *open == task);
+        if closed || turning || (oldest && self.passes(target, task)) {
+            self.parked.remove(&ticket);
+            return true;
+        }
+        false
+    }
+    /// Whether a step of `task` captured at `target` frames written may start.
+    fn passes(&self, target: u64, task: TaskId) -> bool {
+        !self.enabled || self.acked >= target || self.open.values().any(|(open, _)| *open == task)
+    }
+}
+#[cfg(test)]
+mod host_turns_tests {
+    use super::*;
+    fn task(id: i64) -> TaskId {
+        TaskId::from_raw(id)
+    }
+    #[test]
+    fn steps_wait_only_once_the_host_has_promised_acknowledgements() {
+        let mut turns = HostTurns {
+            emitted: 3,
+            ..Default::default()
+        };
+        // Phase-turn brackets alone do not enable the gate.
+        turns.ack(0, Some(Turn::Open(9, task(1))), false);
+        turns.ack(0, Some(Turn::Close(9)), false);
+        assert!(turns.passes(3, task(2)));
+        // A plain acknowledgement does; then a step waits for every frame before it.
+        turns.ack(1, None, true);
+        assert!(!turns.passes(3, task(2)));
+        // An open phase turn admits only its own task.
+        turns.ack(1, Some(Turn::Open(9, task(1))), false);
+        assert!(turns.passes(3, task(1)) && !turns.passes(3, task(2)));
+        turns.ack(1, Some(Turn::Close(9)), false);
+        assert!(!turns.passes(3, task(1)));
+        turns.ack(3, None, true);
+        assert!(turns.passes(3, task(2)));
+    }
+    #[test]
+    fn parked_steps_are_released_in_the_order_they_parked() {
+        let mut turns = HostTurns::default();
+        assert_eq!(turns.park(), None, "off until a plain acknowledgement");
+        turns.ack(0, None, true);
+        turns.emitted = 2;
+        let (first, at) = turns.park().unwrap();
+        let (second, _) = turns.park().unwrap();
+        turns.ack(2, None, true);
+        // Both may pass, but the younger waits for the older.
+        assert!(!turns.release(second, at, task(2), false));
+        assert!(turns.release(first, at, task(1), false));
+        assert!(turns.release(second, at, task(2), false));
+    }
 }
 impl Hub {
     fn emit(&self, value: JsonValue) {
@@ -262,57 +358,54 @@ impl Hub {
         let hub = Arc::downgrade(self);
         Arc::new(move |task| {
             let hub = hub.clone();
-            let target = hub.upgrade().map(|hub| hub.turns.lock().emitted);
+            // The ticket keeps parked steps in the order they asked: one acknowledgement
+            // releases them all, and siblings must still start as upstream queued them.
+            let ticket = hub.upgrade().and_then(|hub| hub.turns.lock().park());
             Box::pin(async move {
-                let (Some(target), Some(hub)) = (target, hub.upgrade()) else {
+                let (Some((ticket, target)), Some(hub)) = (ticket, hub.upgrade()) else {
                     return;
                 };
+                let started = std::time::Instant::now();
+                let mut reported = false;
                 loop {
                     let turned = hub.turned.notified();
                     tokio::pin!(turned);
                     turned.as_mut().enable();
-                    {
-                        let turns = hub.turns.lock();
-                        if !turns.enabled
-                            || turns.open.values().any(|(open, _)| *open == task)
-                            || turns.acked >= target
-                            || hub.input_closed.load(Ordering::Acquire)
-                        {
-                            return;
-                        }
+                    let closed = hub.input_closed.load(Ordering::Acquire);
+                    if hub.turns.lock().release(ticket, target, task, closed) {
+                        hub.turned.notify_waiters();
+                        return;
                     }
-                    turned.await;
+                    if reported {
+                        turned.await;
+                    } else if tokio::time::timeout(std::time::Duration::from_secs(1), turned)
+                        .await
+                        .is_err()
+                    {
+                        // A host that stops acknowledging parks every step; say so.
+                        reported = true;
+                        let turns = hub.turns.lock();
+                        eprintln!(
+                            "pi-durable: step of task {task} has waited {:?} for a host ack ({} of {target} frames acknowledged)",
+                            started.elapsed(),
+                            turns.acked
+                        );
+                    }
                 }
             })
         })
     }
     fn host_ack(&self, value: &JsonValue) {
         let count = value["count"].as_u64().unwrap_or(0);
-        let runtime = value["runtime"].as_u64();
-        let task = match (value["open"].as_bool(), runtime) {
-            (Some(true), Some(_)) => self.runtime(value).ok().map(|r| r.task_id().untyped()),
+        let turn = match (value["open"].as_bool(), value["runtime"].as_u64()) {
+            (Some(true), Some(runtime)) => self
+                .runtime(value)
+                .ok()
+                .map(|r| Turn::Open(runtime, r.task_id().untyped())),
+            (Some(false), Some(runtime)) => Some(Turn::Close(runtime)),
             _ => None,
         };
-        let mut turns = self.turns.lock();
-        turns.enabled = true;
-        turns.acked = turns.acked.max(count);
-        match (value["open"].as_bool(), runtime) {
-            (Some(true), Some(runtime)) => {
-                if let Some(task) = task {
-                    turns.open.entry(runtime).or_insert((task, 0)).1 += 1;
-                }
-            }
-            (Some(false), Some(runtime)) => {
-                if let Some((_, depth)) = turns.open.get_mut(&runtime) {
-                    *depth -= 1;
-                    if *depth == 0 {
-                        turns.open.remove(&runtime);
-                    }
-                }
-            }
-            _ => {}
-        }
-        drop(turns);
+        self.turns.lock().ack(count, turn, value["open"].is_null());
         self.turned.notify_waiters();
     }
     fn call_context(
@@ -653,6 +746,10 @@ impl Hub {
     /// before a host timer runs. Bounded: a job that cannot finish without the host would
     /// otherwise hold the reply; reaching the bound is logged, since it should not happen.
     async fn settle(&self, session: Session, method: &str) {
+        // TEMP A/B toggle (remove after timings): PI_SETTLE_OFF_TMP skips the settle.
+        if std::env::var_os("PI_SETTLE_OFF_TMP").is_some() {
+            return;
+        }
         if tokio::time::timeout(std::time::Duration::from_millis(500), session.quiescent())
             .await
             .is_err()
