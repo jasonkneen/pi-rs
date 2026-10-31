@@ -3,11 +3,11 @@ name = "pi-jsrt"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Embedded pure-Rust JavaScript runtime (Boa + oxc) used by pi extensions and code mode"
+description = "Embedded pure-Rust JavaScript runtime (QuickJS via rquickjs + oxc) used by pi extensions and code mode"
 
 [dependencies]
 jiff.workspace = true
-boa_engine.workspace = true
+pi-quickjs.workspace = true
 oxc_allocator.workspace = true
 oxc_parser.workspace = true
 oxc_semantic.workspace = true
@@ -39,6 +39,7 @@ unicode-segmentation.workspace = true
 regex.workspace = true
 crc32fast.workspace = true
 ruzstd.workspace = true
+pi-embed.workspace = true
 # `__internal-api`: zlib's z_stream API (deflateParams with a strategy), not just the safe wrapper.
 zlib-rs = { version = "=0.6.8", features = ["__internal-api"] }
 brotli = "9"
