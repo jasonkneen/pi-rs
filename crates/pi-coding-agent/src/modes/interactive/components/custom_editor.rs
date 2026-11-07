@@ -3,6 +3,7 @@
 use crate::core::keybindings::AppKeybinding;
 use crate::core::keybindings::KeybindingsManager;
 use crate::modes::interactive::components::status_indicator::StatusIndicator;
+use crate::modes::interactive::theme::theme::{theme, ThemeBg};
 use indexmap::IndexMap;
 use parking_lot::Mutex;
 use pi_tui::StyleFn;
@@ -27,6 +28,30 @@ pub struct CustomEditorOptions {
     pub embed_working_status: Option<bool>,
 }
 
+/// Optional appearance for the built-in editor. `Pi` preserves upstream rendering.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ComposerStyle {
+    #[default]
+    Pi,
+    Topline,
+    Shaded,
+    Framed,
+    Boxed,
+}
+
+impl ComposerStyle {
+    /// Parse a persisted setting, falling back to Pi's default for unknown values.
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("topline") => Self::Topline,
+            Some("shaded") => Self::Shaded,
+            Some("framed") => Self::Framed,
+            Some("boxed") => Self::Boxed,
+            _ => Self::Pi,
+        }
+    }
+}
+
 type Handler = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
@@ -46,6 +71,7 @@ pub struct CustomEditor {
     embed_working_status: bool,
     working_status_indicator: Arc<Mutex<Option<Arc<StatusIndicator>>>>,
     handlers: Mutex<Handlers>,
+    composer_style: Mutex<ComposerStyle>,
 }
 
 /// `renderTopBorder` override: the working status embedded in the top border.
@@ -130,7 +156,13 @@ impl CustomEditor {
                 render_top_border(&editor, &indicator, width, hidden)
             })));
         }
-        Self { editor, keybindings, embed_working_status, working_status_indicator, handlers: Mutex::new(Handlers::default()) }
+        Self { editor, keybindings, embed_working_status, working_status_indicator, handlers: Mutex::new(Handlers::default()), composer_style: Mutex::new(ComposerStyle::Pi) }
+    }
+
+    /// Change native composer chrome without affecting extension-owned editors.
+    pub fn set_composer_style(&self, style: ComposerStyle) {
+        *self.composer_style.lock() = style;
+        self.editor.invalidate();
     }
 
     /// The underlying pi-tui editor.
@@ -214,7 +246,31 @@ impl Deref for CustomEditor {
 
 impl Component for CustomEditor {
     fn render(&self, width: usize) -> Vec<String> {
-        self.editor.render(width)
+        let style = *self.composer_style.lock();
+        let framed = matches!(style, ComposerStyle::Framed | ComposerStyle::Boxed) && width >= 4;
+        let inner_width = if framed { width - 2 } else { width };
+        let mut lines = self.editor.render(inner_width);
+        let bottom = self.editor.rendered_visible_line_count() + 1;
+        if matches!(style, ComposerStyle::Topline | ComposerStyle::Shaded) && bottom < lines.len() {
+            // Keep the row so the underlying editor's mouse and autocomplete coordinates stay valid.
+            lines[bottom] = " ".repeat(inner_width);
+        }
+        if style == ComposerStyle::Shaded {
+            for line in lines.iter_mut().take(bottom).skip(1) {
+                *line = theme().bg(&ThemeBg::UserMessageBg, line);
+            }
+        }
+        if framed {
+            let border = self.editor.border_color();
+            for (i, line) in lines.iter_mut().enumerate() {
+                let (left, right) = if i == 0 { ("╭", "╮") } else if i == bottom { ("╰", "╯") } else if i < bottom { ("│", "│") } else { (" ", " ") };
+                if style == ComposerStyle::Boxed && i > 0 && i < bottom {
+                    *line = theme().bg(&ThemeBg::UserMessageBg, line);
+                }
+                *line = format!("{}{}{}", border(left), line, border(right));
+            }
+        }
+        lines
     }
 
     fn handle_input(&self, data: &str) {
@@ -298,7 +354,16 @@ impl Component for CustomEditor {
     }
 
     fn handle_mouse(&self, event: &MouseEvent) -> Option<MouseResult> {
-        self.editor.handle_mouse(event)
+        let framed = matches!(*self.composer_style.lock(), ComposerStyle::Framed | ComposerStyle::Boxed) && event.width >= 4;
+        if framed {
+            if event.x <= 0 || event.x >= event.width - 1 {
+                return None;
+            }
+            let local = MouseEvent { x: event.x - 1, width: event.width - 2, ..*event };
+            self.editor.handle_mouse(&local)
+        } else {
+            self.editor.handle_mouse(event)
+        }
     }
 
     fn is_focusable(&self) -> bool {

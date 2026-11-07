@@ -184,6 +184,14 @@ impl Fixture {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn configured_composer_style_is_rendered() {
+    let _lock = LOCK.lock().await;
+    let fx = Fixture::new(json!({"composerStyle": "framed"})).await;
+    fx.wait_for("framed composer", |screen| screen.contains('╭') && screen.contains('╰')).await;
+    fx.cleanup();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn model_selector_enter_applies_to_the_session_only() {
     let _lock = LOCK.lock().await;
     let fx = Fixture::new(json!({})).await;

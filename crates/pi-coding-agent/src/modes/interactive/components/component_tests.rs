@@ -746,6 +746,27 @@ fn editor_top_border_unchanged_unless_opted_in() {
 }
 
 #[test]
+fn composer_styles_preserve_width_and_editor_rows() {
+    use crate::modes::interactive::components::custom_editor::ComposerStyle;
+    let _theme = dark_theme();
+    let (tui, _) = test_tui(80, 24);
+    let editor = CustomEditor::new(tui, get_editor_theme(), test_keybindings(), None);
+    editor.set_focused(true);
+    editor.editor().set_text("hello");
+    let default = editor.render(30);
+    for style in [ComposerStyle::Pi, ComposerStyle::Topline, ComposerStyle::Shaded, ComposerStyle::Framed, ComposerStyle::Boxed] {
+        editor.set_composer_style(style);
+        for width in [3, 10, 30, 80] {
+            let rows = editor.render(width);
+            assert!(rows.iter().all(|row| visible_width(row) <= width), "{style:?} width={width}: {rows:?}");
+            assert!(rows.iter().any(|row| row.contains("hello") || width < 8), "{style:?} width={width}");
+        }
+        assert_eq!(editor.render(30).len(), default.len());
+    }
+    assert_eq!(ComposerStyle::from_setting(Some("invalid")), ComposerStyle::Pi);
+}
+
+#[test]
 fn editor_embeds_working_indicator_when_opted_in() {
     let _theme = dark_theme();
     let (tui, _loop) = test_tui(80, 10);

@@ -727,6 +727,9 @@ impl Inner {
                     embed_working_status: Some(true),
                 }),
             ));
+            default_editor.set_composer_style(crate::modes::interactive::components::custom_editor::ComposerStyle::from_setting(
+                settings.get_settings_json().get("composerStyle").and_then(|v| v.as_str()),
+            ));
             let editor_container = Container::new_ref();
             editor_container.add_child(default_editor.clone());
             let footer_data_provider = Arc::new(FooterDataProvider::new(&session.session_manager().get_cwd()));
@@ -1654,6 +1657,9 @@ impl Inner {
         let padding = settings.get_editor_padding_x().max(0) as usize;
         let max_visible = settings.get_autocomplete_max_visible().max(0) as usize;
         self.default_editor.set_padding_x(padding);
+        self.default_editor.set_composer_style(crate::modes::interactive::components::custom_editor::ComposerStyle::from_setting(
+            settings.get_settings_json().get("composerStyle").and_then(|v| v.as_str()),
+        ));
         self.default_editor.set_autocomplete_max_visible(max_visible);
         let (editor, is_default) = {
             let s = self.state.lock();

@@ -463,6 +463,11 @@ pub struct Editor {
 }
 
 impl Editor {
+    /// Number of editor text rows in the most recent render, excluding borders and completions.
+    pub fn rendered_visible_line_count(&self) -> usize {
+        self.lock().rendered_visible_line_count
+    }
+
     pub fn new(tui: &Arc<Tui>, theme: EditorTheme, options: EditorOptions) -> Arc<Self> {
         let max_visible = options.autocomplete_max_visible.unwrap_or(5).clamp(3, 20);
         Arc::new_cyclic(|weak| Editor {
