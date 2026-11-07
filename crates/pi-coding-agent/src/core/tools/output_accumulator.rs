@@ -270,34 +270,43 @@ impl OutputAccumulator {
             let state = self.state.lock();
             (state.temp_file_path.clone(), state.raw_chunks.concat())
         };
-        let Some(path) = path else {
-            return Ok(FullOutput {
-                content: decode_utf8_lossy(&chunks),
-                truncated: false,
-            });
+        let max_bytes = max_bytes.max(0) as u64;
+        let (head, tail, omitted) = if let Some(path) = path {
+            use std::io::SeekFrom;
+            use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+            let mut file = tokio::fs::File::open(path).await?;
+            let size = file.metadata().await?.len();
+            if size <= max_bytes {
+                let mut bytes = vec![0; size as usize];
+                file.read_exact(&mut bytes).await?;
+                return Ok(FullOutput { content: decode_utf8_lossy(&bytes), truncated: false });
+            }
+            let head_bytes = (max_bytes / 2) as usize;
+            let tail_bytes = (max_bytes - max_bytes / 2) as usize;
+            let mut head = vec![0; head_bytes];
+            file.read_exact(&mut head).await?;
+            file.seek(SeekFrom::Start(size - tail_bytes as u64)).await?;
+            let mut tail = vec![0; tail_bytes];
+            file.read_exact(&mut tail).await?;
+            (head, tail, size - max_bytes)
+        } else {
+            let size = chunks.len() as u64;
+            if size <= max_bytes {
+                return Ok(FullOutput { content: decode_utf8_lossy(&chunks), truncated: false });
+            }
+            let head_bytes = (max_bytes / 2) as usize;
+            let tail_bytes = (max_bytes - max_bytes / 2) as usize;
+            (chunks[..head_bytes].to_vec(), chunks[chunks.len() - tail_bytes..].to_vec(), size - max_bytes)
         };
-        let bytes = tokio::fs::read(&path).await?;
-        let size = bytes.len();
-        let max_bytes = max_bytes.max(0) as usize;
-        if size <= max_bytes {
-            return Ok(FullOutput {
-                content: decode_utf8_lossy(&bytes),
-                truncated: false,
-            });
-        }
-        let head_bytes = max_bytes / 2;
-        let tail_bytes = max_bytes - head_bytes;
-        let head = &bytes[..head_bytes];
-        let tail = &bytes[size - tail_bytes..];
         // Cut at character boundaries: streaming decode holds back an incomplete trailing sequence,
         // and the tail skips leading continuation bytes.
-        let head_text = Utf8StreamDecoder::default().decode(head, true);
+        let head_text = Utf8StreamDecoder::default().decode(&head, true);
         let mut tail_start = 0;
         while tail_start < tail.len() && (tail[tail_start] & 0xc0) == 0x80 {
             tail_start += 1;
         }
         let tail_text = decode_utf8_lossy(&tail[tail_start..]);
-        let omitted = size - head_bytes - tail_bytes;
         Ok(FullOutput {
             content: format!("{head_text}\n\n[... {omitted} bytes omitted ...]\n\n{tail_text}"),
             truncated: true,
@@ -388,5 +397,52 @@ impl OutputAccumulator {
                 state.temp_file_error = Some(err.to_string());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod full_output_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bounded_output_applies_to_memory_and_spilled_files() {
+        for max_buffer in [100, 4] {
+            let accumulator = OutputAccumulator::new(Some(&OutputAccumulatorOptions {
+                max_lines: None,
+                max_bytes: Some(max_buffer),
+                temp_file_prefix: None,
+            }));
+            accumulator.append(b"0123456789").unwrap();
+            accumulator.finish();
+            accumulator.close_temp_file().await.unwrap();
+            let path = accumulator.state.lock().temp_file_path.clone();
+            let output = accumulator.read_full_output(4).await.unwrap();
+            assert!(output.truncated);
+            assert_eq!(output.content, "01\n\n[... 6 bytes omitted ...]\n\n89");
+            let exact = accumulator.read_full_output(10).await.unwrap();
+            assert!(!exact.truncated);
+            assert_eq!(exact.content, "0123456789");
+            let zero = accumulator.read_full_output(0).await.unwrap();
+            assert_eq!(zero.content, "\n\n[... 10 bytes omitted ...]\n\n");
+            if let Some(path) = path {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn bounded_spilled_output_does_not_read_the_middle() {
+        use std::io::{Seek, SeekFrom, Write};
+        let (path, mut file) = create_output_file("pi-sparse-output-test", ".log").unwrap();
+        file.write_all(b"HEAD").unwrap();
+        file.seek(SeekFrom::Start(1024 * 1024 * 1024)).unwrap();
+        file.write_all(b"TAIL").unwrap();
+        drop(file);
+        let accumulator = OutputAccumulator::new(None);
+        accumulator.state.lock().temp_file_path = Some(path.clone());
+        let output = accumulator.read_full_output(8).await.unwrap();
+        assert!(output.truncated);
+        assert_eq!(output.content, "HEAD\n\n[... 1073741820 bytes omitted ...]\n\nTAIL");
+        std::fs::remove_file(path).unwrap();
     }
 }
