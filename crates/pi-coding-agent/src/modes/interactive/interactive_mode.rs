@@ -728,7 +728,7 @@ impl Inner {
                 }),
             ));
             default_editor.set_composer_style(crate::modes::interactive::components::custom_editor::ComposerStyle::from_setting(
-                settings.get_settings_json().get("composerStyle").and_then(|v| v.as_str()),
+                Some(&settings.get_composer_style()),
             ));
             let editor_container = Container::new_ref();
             editor_container.add_child(default_editor.clone());
@@ -1658,7 +1658,7 @@ impl Inner {
         let max_visible = settings.get_autocomplete_max_visible().max(0) as usize;
         self.default_editor.set_padding_x(padding);
         self.default_editor.set_composer_style(crate::modes::interactive::components::custom_editor::ComposerStyle::from_setting(
-            settings.get_settings_json().get("composerStyle").and_then(|v| v.as_str()),
+            Some(&settings.get_composer_style()),
         ));
         self.default_editor.set_autocomplete_max_visible(max_visible);
         let (editor, is_default) = {

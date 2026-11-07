@@ -1252,3 +1252,14 @@ fn enum_getters_hand_back_unrecognized_values_like_ts() {
     manager.set_steering_mode(SettingsManagerGetSteeringModeResult::Other(json!("custom")));
     assert_eq!(manager.get_global_settings_json()["steeringMode"], "custom");
 }
+
+#[test]
+fn composer_style_defaults_validates_and_persists() {
+    let settings = in_memory(json!({"composerStyle": "invalid"}));
+    assert_eq!(settings.get_composer_style(), "pi");
+    settings.set_composer_style("framed");
+    assert_eq!(settings.get_composer_style(), "framed");
+    assert_eq!(settings.get_settings_json()["composerStyle"], "framed");
+    settings.set_composer_style("invalid");
+    assert_eq!(settings.get_composer_style(), "framed");
+}

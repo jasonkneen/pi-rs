@@ -298,6 +298,7 @@ impl Inner {
                 double_escape_action: settings.get_double_escape_action(),
                 tree_filter_mode: settings.get_tree_filter_mode(),
                 show_hardware_cursor: settings.get_show_hardware_cursor(),
+                composer_style: settings.get_settings_json().get("composerStyle").map(|_| settings.get_composer_style()),
                 editor_padding_x: settings.get_editor_padding_x(),
                 output_pad: settings.get_output_pad(),
                 autocomplete_max_visible: settings.get_autocomplete_max_visible(),
@@ -445,6 +446,13 @@ impl Inner {
                 on_show_hardware_cursor_change: cb!(|this, enabled: bool| {
                     this.settings_manager().set_show_hardware_cursor(enabled);
                     this.ui().set_show_hardware_cursor(enabled);
+                }),
+                on_composer_style_change: cb!(|this, style: String| {
+                    this.settings_manager().set_composer_style(&style);
+                    this.default_editor.set_composer_style(
+                        crate::modes::interactive::components::custom_editor::ComposerStyle::from_setting(Some(&style)),
+                    );
+                    this.request_render();
                 }),
                 on_editor_padding_x_change: cb!(|this, padding: i64| {
                     this.settings_manager().set_editor_padding_x(padding);

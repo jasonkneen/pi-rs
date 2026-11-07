@@ -31,5 +31,5 @@ Each implementation commit must include focused tests and user documentation. Do
 
 - Scope/dependencies recorded.
 - Unit 1 implemented: native `/context`, pure category estimates, width-safe scrollable inspector, offline interactive regression and user guide. All coding-agent library tests (783), the interactive integration test (1), and targeted clippy with warnings denied passed. Full workspace qualification is not yet run.
-- Unit 2 partial: `composerStyle` now offers Pi, topline, shaded, framed and boxed native editors. It is configured in settings JSON; an interactive settings-menu control and the remaining width/density work are not yet implemented. Focused component and interactive startup regressions and targeted clippy passed.
+- Unit 2 partial: `composerStyle` now offers Pi, topline, shaded, framed and boxed native editors. Once opted in through settings JSON it is configurable through `/settings`; the remaining width/density work is not yet implemented. Focused component and interactive startup regressions and targeted clippy passed.
 - Units 3–13 remain unimplemented; existing equivalents require verification before declaring gaps.

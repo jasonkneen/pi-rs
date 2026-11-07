@@ -2112,6 +2112,19 @@ impl SettingsManager {
         self.set_global_value("showHardwareCursor", Some(Value::Bool(enabled)));
     }
 
+    pub fn get_composer_style(&self) -> String {
+        self.with_settings(|s| match present(s, "composerStyle").and_then(Value::as_str) {
+            Some(style @ ("pi" | "topline" | "shaded" | "framed" | "boxed")) => style.to_string(),
+            _ => "pi".to_string(),
+        })
+    }
+
+    pub fn set_composer_style(&self, style: &str) {
+        if matches!(style, "pi" | "topline" | "shaded" | "framed" | "boxed") {
+            self.set_global_value("composerStyle", Some(Value::String(style.to_string())));
+        }
+    }
+
     pub fn get_editor_padding_x(&self) -> i64 {
         self.with_settings(|s| {
             number_i64(present(s, "editorPaddingX"), defaults::EDITOR_PADDING_X as i64)

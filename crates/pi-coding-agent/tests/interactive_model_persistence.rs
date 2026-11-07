@@ -192,6 +192,22 @@ async fn configured_composer_style_is_rendered() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn settings_composer_style_applies_and_persists() {
+    let _lock = LOCK.lock().await;
+    let fx = Fixture::new(json!({"composerStyle": "pi"})).await;
+    fx.mode.submit("/settings");
+    fx.wait_for("settings", |screen| screen.contains("Auto-compact")).await;
+    for ch in "Composer style".chars() { fx.terminal.send_input(&ch.to_string()); }
+    fx.wait_for("composer setting", |screen| screen.contains("Composer style")).await;
+    for _ in 0..3 { fx.terminal.send_input(ENTER); }
+    fx.wait_for("framed setting", |screen| screen.contains("framed")).await;
+    assert_eq!(fx.harness.settings_manager.get_composer_style(), "framed");
+    fx.terminal.send_input("\x1b");
+    fx.wait_for("framed composer", |screen| screen.contains('╭') && screen.contains('╰')).await;
+    fx.cleanup();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn model_selector_enter_applies_to_the_session_only() {
     let _lock = LOCK.lock().await;
     let fx = Fixture::new(json!({})).await;

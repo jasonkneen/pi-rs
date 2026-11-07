@@ -593,6 +593,7 @@ fn base_config() -> SettingsConfig {
         double_escape_action: SettingsConfigDoubleEscapeAction::Tree,
         tree_filter_mode: FilterMode::Default,
         show_hardware_cursor: false,
+        composer_style: Some("pi".into()),
         editor_padding_x: 0,
         output_pad: 0,
         autocomplete_max_visible: 5,
@@ -622,6 +623,7 @@ fn noop_callbacks(record: Recorded) -> SettingsCallbacks {
     let wheel = r("wheel");
     let share = r("share");
     let preview = r("preview");
+    let composer = r("composer");
     SettingsCallbacks {
         on_auto_compact_change: Arc::new(|_| {}),
         on_show_images_change: Arc::new(|_| {}),
@@ -647,6 +649,7 @@ fn noop_callbacks(record: Recorded) -> SettingsCallbacks {
         on_double_escape_action_change: Arc::new(|_| {}),
         on_tree_filter_mode_change: Arc::new(|_| {}),
         on_show_hardware_cursor_change: Arc::new(|_| {}),
+        on_composer_style_change: Arc::new(composer),
         on_editor_padding_x_change: Arc::new(|_| {}),
         on_output_pad_change: Arc::new(|_| {}),
         on_autocomplete_max_visible_change: Arc::new(|_| {}),
@@ -710,6 +713,18 @@ fn settings_selector_cycles_through_fullscreen_settings() {
     // #9758: custom values from settings.json stay in the cycle.
     cycle("Fullscreen wheel scrolling", 3);
     assert_eq!(recorded(&record, "wheel"), vec!["10", "auto", "1"]);
+}
+
+#[test]
+fn settings_selector_cycles_composer_styles() {
+    let _g = setup();
+    let record: Recorded = Arc::default();
+    let list = SettingsSelectorComponent::new(&base_config(), &noop_callbacks(record.clone())).get_settings_list();
+    list.select_item("composer-style");
+    for _ in 0..5 {
+        list.handle_input("\r");
+    }
+    assert_eq!(recorded(&record, "composer"), vec!["topline", "shaded", "framed", "boxed", "pi"]);
 }
 
 #[test]

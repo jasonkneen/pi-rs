@@ -81,6 +81,7 @@ pub struct SettingsConfig {
     pub double_escape_action: SettingsConfigDoubleEscapeAction,
     pub tree_filter_mode: FilterMode,
     pub show_hardware_cursor: bool,
+    pub composer_style: Option<String>,
     pub editor_padding_x: i64,
     pub output_pad: i64,
     pub autocomplete_max_visible: i64,
@@ -122,6 +123,7 @@ pub struct SettingsCallbacks {
     pub on_double_escape_action_change: Arc<dyn Fn(SettingsConfigDoubleEscapeAction) + Send + Sync>,
     pub on_tree_filter_mode_change: Arc<dyn Fn(FilterMode) + Send + Sync>,
     pub on_show_hardware_cursor_change: Arc<dyn Fn(bool) + Send + Sync>,
+    pub on_composer_style_change: Arc<dyn Fn(String) + Send + Sync>,
     pub on_editor_padding_x_change: Arc<dyn Fn(i64) + Send + Sync>,
     pub on_output_pad_change: Arc<dyn Fn(i64) + Send + Sync>,
     pub on_autocomplete_max_visible_change: Arc<dyn Fn(i64) + Send + Sync>,
@@ -1227,6 +1229,19 @@ impl SettingsSelectorComponent {
                 &["0", "1", "2", "3"],
             ),
         );
+        if let Some(style) = &config.composer_style {
+            insert_after(
+                &mut items,
+                "editor-padding",
+                setting(
+                    "composer-style",
+                    "Composer style",
+                    "Appearance of the native input editor",
+                    style.clone(),
+                    &["pi", "topline", "shaded", "framed", "boxed"],
+                ),
+            );
+        }
         // Output padding toggle (insert after editor-padding)
         insert_after(
             &mut items,
@@ -1354,6 +1369,7 @@ impl SettingsSelectorComponent {
                         }
                     }
                     "show-hardware-cursor" => (cb.on_show_hardware_cursor_change)(v == "true"),
+                    "composer-style" => (cb.on_composer_style_change)(v.to_string()),
                     "editor-padding" => (cb.on_editor_padding_x_change)(parse_int(v)),
                     "output-padding" => (cb.on_output_pad_change)(if v == "0" { 0 } else { 1 }),
                     "autocomplete-max-visible" => (cb.on_autocomplete_max_visible_change)(parse_int(v)),
