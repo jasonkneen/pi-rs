@@ -34,3 +34,9 @@ Each implementation commit must include focused tests and user documentation. Do
 - Unit 2 partial: `composerStyle` now offers Pi, topline, shaded, framed and boxed native editors. Once opted in through settings JSON it is configurable through `/settings`; the remaining width/density work is not yet implemented. Focused component and interactive startup regressions and targeted clippy passed.
 - Unit 7 partial: optional per-run assistant-turn ceiling and timeout ceiling for session-owned bash tool calls and interactive shell commands. Custom operations must honor the passed timeout. Auxiliary model requests, other execution paths and remaining limits are not covered.
 - Units 3–6 and 8–13 remain unimplemented; existing equivalents require verification before declaring gaps.
+
+## Audited existing equivalents
+
+- Process-backed tools already exist through MCP stdio (`docs/mcp.md`, `crates/pi-mcp/src/transports/stdio.rs`): bounded JSON-RPC framing, request cancellation and process-group shutdown. This covers the process transport portion of unit 11 without replacing QuickJS; centralized authority integration from unit 8 remains open. Oversized split frames now discard the whole line rather than parsing its suffix.
+- Durable tool tasks commit execution checkpoints before invoking a tool and only replay when both the checkpoint and current tool declare it safe (`crates/pi-durable/src/harness/tool/task.rs`). Unsafe interrupted tasks settle as potentially partially run. This is not yet evidence that ordinary coding-agent sessions provide the full unit 9 recovery contract.
+- `--offline`/`PI_OFFLINE` already disables automatic network activity including model catalog refresh (`docs/cli.md` and `docs/environment-variables.md`). Existing `compaction.modelOverrides` tunes token thresholds, but is not a separate compaction-model selection.

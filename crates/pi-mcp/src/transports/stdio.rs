@@ -112,6 +112,12 @@ struct ChildState {
     exited: bool,
 }
 
+#[derive(Default)]
+struct StdoutBuffer {
+    bytes: Vec<u8>,
+    discarding_oversized_line: bool,
+}
+
 struct Inner {
     options: StdioTransportOptions,
     events: TransportEvents,
@@ -119,7 +125,7 @@ struct Inner {
     closed: AtomicBool,
     child: Mutex<ChildState>,
     stdin: Mutex<Option<mpsc::UnboundedSender<WriteRequest>>>,
-    stdout_buffer: Mutex<Vec<u8>>,
+    stdout_buffer: Mutex<StdoutBuffer>,
     stderr_buffer: Mutex<Vec<u8>>,
     /// Becomes `true` once the process exited and its output streams closed (Node's `close` event).
     close_event: watch::Sender<bool>,
@@ -145,7 +151,7 @@ impl StdioTransport {
                 closed: AtomicBool::new(false),
                 child: Mutex::new(ChildState::default()),
                 stdin: Mutex::new(None),
-                stdout_buffer: Mutex::new(Vec::new()),
+                stdout_buffer: Mutex::new(StdoutBuffer::default()),
                 stderr_buffer: Mutex::new(Vec::new()),
                 close_event,
             }),
@@ -284,8 +290,9 @@ impl Inner {
         *self.stdin.lock() = None;
         let incomplete = {
             let mut buffer = self.stdout_buffer.lock();
-            let incomplete = !String::from_utf8_lossy(&buffer).trim().is_empty();
-            buffer.clear();
+            let incomplete = !String::from_utf8_lossy(&buffer.bytes).trim().is_empty();
+            buffer.bytes.clear();
+            buffer.discarding_oversized_line = false;
             incomplete
         };
         {
@@ -310,18 +317,29 @@ impl Inner {
         let mut errors = Vec::new();
         {
             let mut buffer = self.stdout_buffer.lock();
-            buffer.extend_from_slice(chunk);
+            let mut remaining = chunk;
+            if buffer.discarding_oversized_line {
+                match remaining.iter().position(|byte| *byte == b'\n') {
+                    Some(newline) => {
+                        remaining = &remaining[newline + 1..];
+                        buffer.discarding_oversized_line = false;
+                    }
+                    None => return,
+                }
+            }
+            buffer.bytes.extend_from_slice(remaining);
             loop {
-                let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') else {
-                    if buffer.len() > max_message_bytes {
-                        buffer.clear();
+                let Some(newline) = buffer.bytes.iter().position(|byte| *byte == b'\n') else {
+                    if buffer.bytes.len() > max_message_bytes {
+                        buffer.bytes.clear();
+                        buffer.discarding_oversized_line = true;
                         errors.push(Error::Other(format!(
                             "MCP stdio message exceeds {max_message_bytes} bytes"
                         )));
                     }
                     break;
                 };
-                let line: Vec<u8> = buffer.drain(..=newline).take(newline).collect();
+                let line: Vec<u8> = buffer.bytes.drain(..=newline).take(newline).collect();
                 if line.len() > max_message_bytes {
                     lines.push(Err(Error::Other(format!(
                         "MCP stdio message exceeds {max_message_bytes} bytes"
@@ -731,4 +749,29 @@ mod platform {
     }
 
     use std::os::windows::process::CommandExt as _;
+}
+
+#[cfg(test)]
+mod framing_tests {
+    use super::*;
+
+    #[test]
+    fn oversized_split_frame_is_discarded_through_its_newline() {
+        let mut options = StdioTransportOptions::new("unused");
+        options.max_message_bytes = Some(40);
+        let transport = StdioTransport::new(options);
+        let messages: Arc<Mutex<Vec<JsonRpcMessage>>> = Arc::default();
+        let seen = messages.clone();
+        let _listener = transport.events().on_message(move |message| seen.lock().push(message));
+        let errors: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = errors.clone();
+        let _listener = transport.events().on_error(move |error| seen.lock().push(error.to_string()));
+        transport.inner.handle_stdout(&[b'x'; 41]);
+        transport.inner.handle_stdout(b"still discarded");
+        transport.inner.handle_stdout(b"{\"jsonrpc\":\"2.0\",\"method\":\"bad\"}\n{\"jsonrpc\":\"2.0\",\"method\":\"good\"}\n");
+        let messages = messages.lock();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(serde_json::to_value(&messages[0]).unwrap()["method"], "good");
+        assert_eq!(errors.lock().len(), 1);
+    }
 }
