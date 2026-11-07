@@ -1671,6 +1671,18 @@ impl SettingsManager {
         self.set_global_value("showCacheMissNotices", Some(Value::Bool(show)));
     }
 
+    /// Optional ceiling for session-owned bash commands. Reject invalid configured limits
+    /// rather than silently running an unbounded command.
+    pub fn get_max_shell_timeout_seconds(&self) -> anyhow::Result<Option<f64>> {
+        self.with_settings(|s| match s.get("maxShellTimeoutSeconds") {
+            None => Ok(None),
+            Some(value) => match value.as_u64() {
+                Some(seconds @ 1..=2_147_483) => Ok(Some(seconds as f64)),
+                _ => anyhow::bail!("maxShellTimeoutSeconds must be an integer from 1 to 2147483"),
+            },
+        })
+    }
+
     pub fn get_shell_path(&self) -> Option<String> {
         self.get_string("shellPath").map(|path| {
             if path.is_empty() {

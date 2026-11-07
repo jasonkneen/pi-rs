@@ -464,3 +464,59 @@ async fn does_not_hold_back_output_behind_a_long_unterminated_sequence() {
     let r = run_chunks(vec![format!("\x1b]{long}").into_bytes()]).await;
     assert_eq!(r.streamed_before_exit, format!("]{long}"));
 }
+
+#[tokio::test]
+async fn shell_timeout_limits_local_tool_and_interactive_commands() {
+    let harness = create_harness(HarnessOptions {
+        settings: Some(json!({"maxShellTimeoutSeconds": 1})),
+        ..Default::default()
+    }).await.unwrap();
+    let bash = harness.session.agent().tools().into_iter().find(|tool| tool.name() == "bash").unwrap();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        bash.execute("limit", json!({"command": "sleep 3; touch tool-finished", "timeout": 30}),
+            CancellationToken::new(), Arc::new(|_| {})),
+    ).await.expect("tool exceeded deadline");
+    assert!(result.unwrap_err().to_string().contains("timed out after 1 seconds"));
+    assert!(!harness.temp_dir.join("tool-finished").exists());
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        bash.execute("short", json!({"command": "sleep 3", "timeout": 0.1}),
+            CancellationToken::new(), Arc::new(|_| {})),
+    ).await.expect("short timeout exceeded deadline");
+    assert!(result.unwrap_err().to_string().contains("timed out after 0.1 seconds"));
+
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        harness.session.execute_bash("sleep 3; touch user-finished", None, None),
+    ).await.expect("interactive command exceeded deadline");
+    assert!(result.unwrap_err().to_string().contains("timeout:1"));
+    assert!(!harness.temp_dir.join("user-finished").exists());
+    harness.cleanup();
+}
+
+#[tokio::test]
+async fn shell_timeout_is_forwarded_to_custom_operations_and_invalid_limits_fail_closed() {
+    let harness = create_harness(HarnessOptions {
+        settings: Some(json!({"maxShellTimeoutSeconds": 2})),
+        ..Default::default()
+    }).await.unwrap();
+    let observed = Arc::new(Mutex::new(None));
+    let output = observed.clone();
+    let operations = ops(move |_, _, options| {
+        *output.lock() = options.timeout;
+        Box::pin(async { Ok(BashOperationsResult { exit_code: Some(0) }) })
+    });
+    harness.session.execute_bash("custom", None, Some(&with_ops(operations))).await.unwrap();
+    assert_eq!(*observed.lock(), Some(2.0));
+    harness.cleanup();
+
+    let invalid = create_harness(HarnessOptions {
+        settings: Some(json!({"maxShellTimeoutSeconds": 0})),
+        ..Default::default()
+    }).await.unwrap();
+    let result = invalid.session.execute_bash("touch must-not-run", None, None).await;
+    assert!(result.unwrap_err().to_string().contains("maxShellTimeoutSeconds"));
+    assert!(!invalid.temp_dir.join("must-not-run").exists());
+    invalid.cleanup();
+}

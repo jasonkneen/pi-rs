@@ -1263,3 +1263,12 @@ fn composer_style_defaults_validates_and_persists() {
     settings.set_composer_style("invalid");
     assert_eq!(settings.get_composer_style(), "framed");
 }
+
+#[test]
+fn shell_timeout_limit_rejects_invalid_values() {
+    assert_eq!(in_memory(json!({})).get_max_shell_timeout_seconds().unwrap(), None);
+    assert_eq!(in_memory(json!({"maxShellTimeoutSeconds": 5})).get_max_shell_timeout_seconds().unwrap(), Some(5.0));
+    for invalid in [json!(0), json!(-1), json!(1.5), json!("5"), json!(null), json!(2147484)] {
+        assert!(in_memory(json!({"maxShellTimeoutSeconds": invalid})).get_max_shell_timeout_seconds().is_err());
+    }
+}

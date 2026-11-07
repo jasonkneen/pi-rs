@@ -942,6 +942,27 @@ pub struct AgentSession {
 /// See [`AgentSession::set_run_auto_compaction_override`].
 pub type RunAutoCompactionOverride = Arc<dyn Fn(CompactionReason, bool) -> bool + Send + Sync>;
 
+/// Apply a session timeout ceiling to bash operations. Custom operations receive the ceiling
+/// but remain responsible for honoring it; the built-in local operations terminate their process tree.
+fn limit_bash_timeout(operations: BashOperations, settings: Arc<SettingsManager>) -> BashOperations {
+    BashOperations {
+        exec: Arc::new(move |command, cwd, mut options| {
+            let operations = operations.clone();
+            let settings = settings.clone();
+            Box::pin(async move {
+                if let Some(limit) = settings.get_max_shell_timeout_seconds()? {
+                    options.timeout = match options.timeout {
+                        Some(timeout) if !timeout.is_finite() || timeout <= 0.0 => Some(timeout),
+                        Some(timeout) => Some(timeout.min(limit)),
+                        None => Some(limit),
+                    };
+                }
+                (operations.exec)(command, cwd, options).await
+            })
+        }),
+    }
+}
+
 impl AgentSession {
     pub fn new(config: AgentSessionConfig) -> Arc<Self> {
         let (allowed_tools, allowlist_filters_mcp) = match &config.allowed_tool_names {
@@ -5430,7 +5451,12 @@ impl AgentSession {
                             operations: None,
                         }),
                         bash: Some(BashToolOptions {
-                            operations: None,
+                            operations: Some(limit_bash_timeout(
+                                create_local_bash_operations(Some(&CreateLocalBashOperationsOptions {
+                                    shell_path: shell_path.clone(),
+                                })),
+                                self.settings_manager.clone(),
+                            )),
                             command_prefix: shell_command_prefix,
                             shell_path,
                             expose_session_environment: None,
@@ -5739,6 +5765,7 @@ impl AgentSession {
                 shell_path,
             })),
         };
+        let operations = limit_bash_timeout(operations, self.settings_manager.clone());
         let weak = self.weak.clone();
         let event_id = options.and_then(|o| o.id.clone());
         let on_chunk_cb: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |delta: String| {
