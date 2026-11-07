@@ -1,0 +1,32 @@
+# Octet feature adoption
+
+Requested scope: all presentation, settings, execution-safety and context-inspection improvements discussed in the comparison with octet. Preserve existing Pi defaults and JSON formats. Commits are PR units; no remote publication is implied.
+
+## PR units and acceptance
+
+Each implementation commit must include focused tests and user documentation. Do not introduce settings without wiring them to behavior. Audit existing functionality first: pi-agent already exposes ToolReplay, for example, so crash recovery needs a gap analysis rather than a competing implementation.
+
+1. Context inspector: `/context` opens a keyboard-scrollable, width-safe report of the active projected context, current instructions and active tool declarations. Categorize tool calls/results separately from conversation. Show a token grid, model limit, free space and explicit estimation limitations. Never invoke provider inference or extensions to inspect context. Independent.
+2. Presentation configuration: optional strict presentation settings, with unchanged default rendering and unchanged Pi theme JSON. Composer styles (boxed/framed/shaded/topline), density, content width and padding. Tests for regular/fullscreen modes, resize, autocomplete and cursor positioning. Foundation for units 3–6.
+3. Responsive presentation: narrow-width breakpoint, visibility of header/footer/status/reasoning/borders and per-surface padding/chrome. Preserve input and working-status visibility. Depends on 2.
+4. Theme styling: semantic text attributes, structural glyphs and ASCII fallbacks, per-surface decoration, light/dark overlays and optional adaptive model accents. Validate control characters and display width; preserve extension-owned rendering. Depends on 2.
+5. Layout presets and activity: Cards/Still-like presets, configurable animations/reduced motion, thinking expansion and quiet grouped activity with expansion to individual calls and failures. Depends on 2–4.
+6. Prompt provenance: opt-in persisted model accent for historical prompts, compatibility-safe metadata, unchanged legacy session rendering. Depends on 4.
+7. Runtime limits: turn ceiling, integer-microdollar cost ceiling/warning, command timeout and capture limits. Enforce at actual admission points, cover auxiliary model requests and unknown usage, do not promise remote cancellation or exact token prediction. Independent of presentation.
+8. Tool authority: centralized effect admission, exact argument-bound one-shot approvals, workspace path restrictions, separate process/shell/edit/write/remote-read gates, source-bound extension authority. Explicitly not an OS sandbox. Audit existing hooks and Node bypasses. Independent of presentation; must precede a complete recovery guarantee.
+9. Recovery: durable pre-execution receipts, completion/indeterminate settlement, torn-tail handling, no automatic replay of unresolved mutations and explicit reconciliation. Integrate existing replay/durable machinery rather than duplicating it. Depends on 8.
+10. Resource/configuration controls: strict configuration, bounded automatic reload with polling/debounce/file caps, offline discovery controls, context-file controls, separate compaction model and active-context cap. Audit existing equivalents before adding keys. Independent except where shared limits apply.
+11. Process integration: optional subprocess-backed tools with cancellation, bounded framing and deterministic shutdown, while retaining embedded TypeScript extensions as the default. Depends on 8 for policy integration.
+12. Capability provenance: explain configured/endpoint/catalog/fallback capabilities without inferring support from model names. Independent.
+13. Failure qualification: cancellation, stale owners, malformed/oversized frames, process cleanup, approval mutation/reuse, restart and interrupted writes. Each relevant PR owns its regressions; final cross-feature qualification depends on 7–12.
+
+## Scope notes
+
+- The early comparison is not proof of missing functionality. Existing equivalents satisfy a requested feature when verified and documented.
+- Settings should be exposed in the interactive menu where meaningful, with persistence and restart tests.
+- Existing Pi-compatible golden tests must remain unchanged for default settings.
+- Context inspection reports local estimates, not exact provider tokenization or guaranteed post-hook request bytes.
+
+## Progress
+
+- Scope/dependencies recorded. Implementation and verification remain tracked by subsequent commits.
