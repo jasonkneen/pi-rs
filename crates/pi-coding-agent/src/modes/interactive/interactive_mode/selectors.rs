@@ -233,6 +233,22 @@ impl Inner {
         })
     }
 
+    pub(crate) fn show_context_inspector(&self) {
+        use crate::core::context_report::ContextReport;
+        use crate::modes::interactive::components::context_inspector::ContextInspector;
+
+        let report = ContextReport::from_session(&self.session());
+        let terminal = self.ui().terminal().clone();
+        self.show_selector(|done| {
+            let component = Arc::new(ContextInspector::new(
+                report,
+                Arc::new(move || terminal.rows().saturating_sub(8).clamp(2, 18)),
+                self.cancel_handler(&done),
+            ));
+            SelectorParts { component: component.clone(), focus: component, dispose: None }
+        });
+    }
+
     pub(crate) fn show_settings_selector(&self) {
         let this = self.this();
         self.show_selector(move |done| {

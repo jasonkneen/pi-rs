@@ -12,6 +12,7 @@ pub mod cache_stats;
 pub mod cache_warmer;
 pub mod client_identity;
 pub mod compaction;
+pub mod context_report;
 pub mod crash_log;
 pub mod defaults;
 pub mod diagnostics;

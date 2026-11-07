@@ -54,6 +54,12 @@ Modules mirror the TypeScript file layout (`core/agent-session.ts` is
 [`crates/pi-coding-agent/ARCHITECTURE.md`](crates/pi-coding-agent/ARCHITECTURE.md) the design of
 the main crate.
 
+## Request context inspector
+
+The Rust binary adds `/context`, a read-only, scrollable token-grid report of current
+instructions, active tool schemas, tool history and conversation. Counts are local
+estimates, not provider-reported usage. See [the inspector guide](crates/pi-coding-agent/docs/context-inspector.md).
+
 ## Durable
 
 `pi-chord` and `pi-durable` are a native Rust port of the TypeScript `@earendil-works/chord` and

@@ -311,6 +311,11 @@ impl Inner {
                 clear(&editor);
                 return;
             }
+            "/context" => {
+                clear(&editor);
+                self.show_context_inspector();
+                return;
+            }
             "/session" => {
                 self.handle_session_command();
                 clear(&editor);

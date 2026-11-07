@@ -29,4 +29,6 @@ Each implementation commit must include focused tests and user documentation. Do
 
 ## Progress
 
-- Scope/dependencies recorded. Implementation and verification remain tracked by subsequent commits.
+- Scope/dependencies recorded.
+- Unit 1 implemented: native `/context`, pure category estimates, width-safe scrollable inspector, offline interactive regression and user guide. All coding-agent library tests (783), the interactive integration test (1), and targeted clippy with warnings denied passed. Full workspace qualification is not yet run.
+- Units 2–13 remain unimplemented; existing equivalents require verification before declaring gaps.

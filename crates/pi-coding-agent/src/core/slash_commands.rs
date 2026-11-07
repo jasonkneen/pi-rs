@@ -86,6 +86,7 @@ pub static BUILTIN_SLASH_COMMANDS: LazyLock<Vec<BuiltinSlashCommand>> = LazyLock
         cmd("copy", "Copy last agent message to clipboard", None),
         cmd("name", "Set session display name", None),
         cmd("session", "Show session info and stats", None),
+        cmd("context", "Inspect estimated request context", None),
         cmd("changelog", "Show changelog entries", None),
         cmd("hotkeys", "Show all keyboard shortcuts", None),
         cmd(
