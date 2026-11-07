@@ -1281,3 +1281,12 @@ fn agent_turn_limit_rejects_invalid_values() {
         assert!(in_memory(json!({"maxAgentTurns": invalid})).get_max_agent_turns().is_err());
     }
 }
+
+#[test]
+fn content_width_is_optional_and_bounded() {
+    assert_eq!(in_memory(json!({})).get_content_max_width(), None);
+    assert_eq!(in_memory(json!({"contentMaxWidth": 80})).get_content_max_width(), Some(80));
+    for invalid in [json!(0), json!(19), json!(1001), json!(1.5), json!("80"), json!(null)] {
+        assert_eq!(in_memory(json!({"contentMaxWidth": invalid})).get_content_max_width(), None);
+    }
+}

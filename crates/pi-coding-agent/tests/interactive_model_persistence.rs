@@ -228,6 +228,25 @@ async fn framed_composer_supports_completion_resize_and_cursor_in_both_modes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn content_width_centers_and_resizes_in_both_modes() {
+    let _lock = LOCK.lock().await;
+    for tui_mode in ["regular", "fullscreen"] {
+        let fx = Fixture::new(json!({"composerStyle": "framed", "contentMaxWidth": 30, "tuiMode": tui_mode})).await;
+        fx.wait_for("centered composer", |screen| screen.lines().any(|line| line.starts_with(&format!("{}╭", " ".repeat(40))))).await;
+        fx.terminal.send_input("abc");
+        fx.wait_for("input", |screen| screen.contains("abc")).await;
+        fx.terminal.resize(25, 20);
+        fx.wait_for("narrow composer", |screen| screen.lines().any(|line| line.starts_with('╭')) && screen.contains("abc")).await;
+        fx.terminal.send_input("\x1b[D");
+        fx.terminal.send_input("X");
+        fx.wait_for("cursor after resize", |screen| screen.contains("abXc")).await;
+        fx.terminal.resize(60, 20);
+        fx.wait_for("recentered composer", |screen| screen.lines().any(|line| line.starts_with(&format!("{}╭", " ".repeat(15))))).await;
+        fx.cleanup();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn model_selector_enter_applies_to_the_session_only() {
     let _lock = LOCK.lock().await;
     let fx = Fixture::new(json!({})).await;

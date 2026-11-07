@@ -1025,13 +1025,13 @@ impl Inner {
         let settings = self.settings_manager();
         let viewport = crate::modes::interactive::chat_viewport::create_chat_viewport(
             &crate::modes::interactive::chat_viewport::ChatViewportOptions {
-                document: self.document_container.clone(),
-                pending_messages: self.pending_messages_container.clone(),
-                status: self.status_container.clone(),
-                widgets_above: Some(self.widget_container_above.clone()),
-                editor: self.editor_container.clone(),
-                widgets_below: Some(self.widget_container_below.clone()),
-                footer: self.footer_container.clone(),
+                document: self.constrain_content_width(self.document_container.clone()),
+                pending_messages: self.constrain_content_width(self.pending_messages_container.clone()),
+                status: self.constrain_content_width(self.status_container.clone()),
+                widgets_above: Some(self.constrain_content_width(self.widget_container_above.clone())),
+                editor: self.constrain_content_width(self.editor_container.clone()),
+                widgets_below: Some(self.constrain_content_width(self.widget_container_below.clone())),
+                footer: self.constrain_content_width(self.footer_container.clone()),
                 scrollbar: Some(settings.get_fullscreen_scrollbar()),
                 scrollbar_track_style: Some(Arc::new(|text: String| theme().fg(&ThemeColor::ScrollbarTrack, &text))),
                 scrollbar_thumb_style: Some(Arc::new(|text: String| theme().fg(&ThemeColor::ScrollbarThumb, &text))),
@@ -1152,6 +1152,13 @@ impl Inner {
         Ok(())
     }
 
+    fn constrain_content_width(&self, child: ComponentRef) -> ComponentRef {
+        match self.settings_manager().get_content_max_width() {
+            Some(max_width) => Arc::new(crate::modes::interactive::components::content_width::ContentWidth::new(child, max_width)),
+            None => child,
+        }
+    }
+
     /// The components mounted on the renderer, in order.
     fn root_components(&self) -> Vec<ComponentRef> {
         vec![
@@ -1162,7 +1169,7 @@ impl Inner {
             self.editor_container.clone(),
             self.widget_container_below.clone(),
             self.footer_container.clone(),
-        ]
+        ].into_iter().map(|child| self.constrain_content_width(child)).collect()
     }
 
     fn build_header(&self) {

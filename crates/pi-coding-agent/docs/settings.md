@@ -99,6 +99,7 @@ See [Compaction Reference](compaction.md) for trigger, summarization, and valida
 | `fullscreenScrollbar` | `"auto" \| "always" \| "hidden"` | `"auto"` | Fullscreen transcript scrollbar behavior. |
 | `fullscreenCopyOnSelect` | boolean | `true` | Copy selected text automatically in fullscreen mode. |
 | `fullscreenWheelScrollLines` | `"auto"` \| number | `"auto"` | Lines per mouse-wheel event in fullscreen mode, from 1 to 100. `"auto"` moves one line per event in local macOS terminals, which already accelerate wheel and trackpad input; elsewhere, and over SSH, it speeds up fast wheel spins to at most 6 lines per event. Alt+wheel moves five times as far. |
+| `contentMaxWidth` | integer | None | Center the interactive transcript, input dock and footer in a column of 20–1000 cells. Narrower terminals use their full width. Invalid values are ignored. Restart Pi to apply; overlays keep their own layout. |
 | `composerStyle` | `"pi" \| "topline" \| "shaded" \| "framed" \| "boxed"` | `"pi"` | Rust-only native composer chrome. `pi` keeps the upstream layout; `topline` suppresses the lower rule, `shaded` adds a background, and `framed`/`boxed` add side borders. Extension-owned editors are unchanged. Unknown values use `pi`. After adding this key to settings JSON, change it in `/settings` for immediate application, or reload after editing the file. |
 | `editorPaddingX` | number | `0` | Horizontal editor padding from 0 to 3 cells. |
 | `outputPad` | `0 \| 1` | `1` | Horizontal transcript padding for messages, tool output, `!` command output, and summary blocks. |

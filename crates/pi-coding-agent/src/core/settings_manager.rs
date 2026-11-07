@@ -2135,6 +2135,14 @@ impl SettingsManager {
         self.set_global_value("showHardwareCursor", Some(Value::Bool(enabled)));
     }
 
+    pub fn get_content_max_width(&self) -> Option<usize> {
+        self.with_settings(|s| {
+            s.get("contentMaxWidth").and_then(Value::as_u64)
+                .filter(|width| (20..=1000).contains(width))
+                .map(|width| width as usize)
+        })
+    }
+
     pub fn get_composer_style(&self) -> String {
         self.with_settings(|s| match present(s, "composerStyle").and_then(Value::as_str) {
             Some(style @ ("pi" | "topline" | "shaded" | "framed" | "boxed")) => style.to_string(),

@@ -12,6 +12,7 @@ pub mod branch_summary_message;
 pub mod compaction_summary_message;
 pub mod config_selector;
 pub mod context_inspector;
+pub mod content_width;
 pub mod countdown_timer;
 pub mod custom_editor;
 pub mod custom_entry;
