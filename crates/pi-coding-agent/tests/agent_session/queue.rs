@@ -507,3 +507,33 @@ async fn delivers_follow_ups_queued_during_agent_end() {
     assert_eq!(harness.user_texts(), vec!["hello", "conflict report"]);
     harness.cleanup();
 }
+
+#[tokio::test]
+async fn turn_limit_stops_after_tool_results_and_resets_for_next_prompt() {
+    let harness = create_harness(HarnessOptions {
+        settings: Some(json!({"maxAgentTurns": 1})),
+        tools: Some(vec![simple_tool("example", "tool completed")]),
+        ..Default::default()
+    }).await.unwrap();
+    harness.set_responses(vec![tool_use("example", json!({})), text("next answer")]);
+    harness.session.prompt("first", None).await.unwrap();
+    assert_eq!(harness.get_pending_response_count(), 1);
+    assert!(harness.tool_result("example").content.iter().any(|block| block.as_text().is_some_and(|text| text.text.contains("tool completed"))));
+    assert_eq!(harness.events_of_type("turn_limit_reached")[0]["limit"], 1);
+    harness.session.prompt("second", None).await.unwrap();
+    assert_eq!(harness.get_pending_response_count(), 0);
+    assert!(harness.assistant_texts().iter().any(|text| text.contains("next answer")));
+    harness.cleanup();
+}
+
+#[tokio::test]
+async fn invalid_turn_limit_prevents_provider_request() {
+    let harness = create_harness(HarnessOptions {
+        settings: Some(json!({"maxAgentTurns": 0})),
+        ..Default::default()
+    }).await.unwrap();
+    harness.set_responses(vec![text("must not be consumed")]);
+    let _ = harness.session.prompt("first", None).await;
+    assert_eq!(harness.get_pending_response_count(), 1);
+    harness.cleanup();
+}

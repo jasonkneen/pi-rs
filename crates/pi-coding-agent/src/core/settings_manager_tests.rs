@@ -1272,3 +1272,12 @@ fn shell_timeout_limit_rejects_invalid_values() {
         assert!(in_memory(json!({"maxShellTimeoutSeconds": invalid})).get_max_shell_timeout_seconds().is_err());
     }
 }
+
+#[test]
+fn agent_turn_limit_rejects_invalid_values() {
+    assert_eq!(in_memory(json!({})).get_max_agent_turns().unwrap(), None);
+    assert_eq!(in_memory(json!({"maxAgentTurns": 2})).get_max_agent_turns().unwrap(), Some(2));
+    for invalid in [json!(0), json!(-1), json!(1.5), json!("2"), json!(null), json!(1000001)] {
+        assert!(in_memory(json!({"maxAgentTurns": invalid})).get_max_agent_turns().is_err());
+    }
+}

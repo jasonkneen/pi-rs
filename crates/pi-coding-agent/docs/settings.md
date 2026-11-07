@@ -140,6 +140,7 @@ Keep `retry.provider.maxRetries` at `0` unless provider-level retries are requir
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
+| `maxAgentTurns` | integer | None | Optional per-run ceiling (1–1000000) on completed assistant turns. The final turn's tool calls finish before the run stops; a `turn_limit_reached` event is emitted. A new prompt or retry starts a new run. Invalid values reject the main request. This does not limit auxiliary model requests made by compaction, routing, or extensions. |
 | `maxShellTimeoutSeconds` | integer | None | Optional ceiling (1–2147483 seconds) for session-owned built-in bash tool calls and interactive `!` / `!!` commands. Explicit shorter tool timeouts still apply; invalid values reject execution. Local commands are terminated as a process tree on timeout. Custom operations receive the ceiling but must enforce it themselves. This is not a sandbox: PowerShell, extensions, subprocesses they start independently, and remote systems are not covered. |
 | `shellPath` | string | Platform default | Custom shell executable path. Supports a leading `~`. |
 | `shellCommandPrefix` | string | None | Prefix prepended to every shell command. |

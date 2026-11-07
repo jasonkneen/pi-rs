@@ -1671,6 +1671,17 @@ impl SettingsManager {
         self.set_global_value("showCacheMissNotices", Some(Value::Bool(show)));
     }
 
+    /// Optional per-run limit on completed assistant turns.
+    pub fn get_max_agent_turns(&self) -> anyhow::Result<Option<u64>> {
+        self.with_settings(|s| match s.get("maxAgentTurns") {
+            None => Ok(None),
+            Some(value) => match value.as_u64() {
+                Some(turns @ 1..=1_000_000) => Ok(Some(turns)),
+                _ => anyhow::bail!("maxAgentTurns must be an integer from 1 to 1000000"),
+            },
+        })
+    }
+
     /// Optional ceiling for session-owned bash commands. Reject invalid configured limits
     /// rather than silently running an unbounded command.
     pub fn get_max_shell_timeout_seconds(&self) -> anyhow::Result<Option<f64>> {

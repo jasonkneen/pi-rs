@@ -189,6 +189,8 @@ pub enum AgentSessionEvent {
         message: AgentMessage,
         tool_results: Vec<ToolResultMessage>,
     },
+    /// The current agent run stopped at its configured assistant-turn ceiling.
+    TurnLimitReached { limit: u64 },
     MessageStart {
         message: AgentMessage,
     },
@@ -1600,6 +1602,8 @@ impl AgentSession {
         signal: CancellationToken,
         previous: Option<PrepareRequestFn>,
     ) -> anyhow::Result<Option<AgentRequestUpdate>> {
+        // Reject malformed limits before routing or the main provider request.
+        self.settings_manager.get_max_agent_turns()?;
         let failed = self.state.lock().failed_response.take();
         let (mut previous_update, mut context, projection) =
             self.prepare_request_inner(&request, &signal, &previous).await?;
@@ -1768,10 +1772,21 @@ impl AgentSession {
                 let extension_continue = session
                     .dispatch_turn_end_boundary(&turn.message, &turn.tool_results)
                     .await;
+                let completed_turns = turn.new_messages.iter()
+                    .filter(|message| matches!(message, AgentMessage::Assistant(_)))
+                    .count() as u64;
                 let previous_decision = match &previous {
                     Some(previous) => previous(turn, signal).await,
                     None => None,
                 };
+                match session.settings_manager.get_max_agent_turns() {
+                    Ok(Some(limit)) if completed_turns >= limit => {
+                        session.emit(AgentSessionEvent::TurnLimitReached { limit });
+                        return Some(AgentTurnDecision::End);
+                    }
+                    Err(_) => return Some(AgentTurnDecision::End),
+                    _ => {}
+                }
                 if previous_decision == Some(AgentTurnDecision::End) {
                     return previous_decision;
                 }

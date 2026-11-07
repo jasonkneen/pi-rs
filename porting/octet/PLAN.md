@@ -32,5 +32,5 @@ Each implementation commit must include focused tests and user documentation. Do
 - Scope/dependencies recorded.
 - Unit 1 implemented: native `/context`, pure category estimates, width-safe scrollable inspector, offline interactive regression and user guide. All coding-agent library tests (783), the interactive integration test (1), and targeted clippy with warnings denied passed. Full workspace qualification is not yet run.
 - Unit 2 partial: `composerStyle` now offers Pi, topline, shaded, framed and boxed native editors. Once opted in through settings JSON it is configurable through `/settings`; the remaining width/density work is not yet implemented. Focused component and interactive startup regressions and targeted clippy passed.
-- Unit 7 partial: session-owned bash tool calls and interactive shell commands have an optional timeout ceiling; custom operations must honor the passed timeout. Other execution paths and the remaining limits are not covered.
+- Unit 7 partial: optional per-run assistant-turn ceiling and timeout ceiling for session-owned bash tool calls and interactive shell commands. Custom operations must honor the passed timeout. Auxiliary model requests, other execution paths and remaining limits are not covered.
 - Units 3–6 and 8–13 remain unimplemented; existing equivalents require verification before declaring gaps.

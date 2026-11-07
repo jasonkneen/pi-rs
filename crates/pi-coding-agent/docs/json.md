@@ -56,6 +56,7 @@ A basic run produces records like these:
 | `agent_settled` | `aborted` | Pi will not continue automatically through retries, compaction recovery, or queued messages. `aborted` is `true` when the run ended because it was aborted. |
 | `turn_start` | None | One assistant turn started. |
 | `turn_end` | `message`, `toolResults` | One assistant response and its resulting tool calls finished. |
+| `turn_limit_reached` | `limit` | An opted-in `maxAgentTurns` ceiling ended this low-level run; emitted before its final `turn_end`. |
 
 A turn is one assistant response plus any tool calls and tool results produced by that response.
 

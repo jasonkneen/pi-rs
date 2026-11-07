@@ -395,6 +395,9 @@ impl Inner {
                     self.request_render();
                 }
             }
+            AgentSessionEvent::TurnLimitReached { limit } => {
+                self.show_warning(&format!("Agent run stopped at the {limit}-turn limit"));
+            }
             AgentSessionEvent::AgentEnd { .. } => {
                 if settings.get_show_terminal_progress() {
                     self.ui().terminal().set_progress(false);
