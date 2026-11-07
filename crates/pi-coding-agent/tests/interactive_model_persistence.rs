@@ -208,6 +208,26 @@ async fn settings_composer_style_applies_and_persists() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn framed_composer_supports_completion_resize_and_cursor_in_both_modes() {
+    let _lock = LOCK.lock().await;
+    for tui_mode in ["regular", "fullscreen"] {
+        let fx = Fixture::new(json!({"composerStyle": "framed", "tuiMode": tui_mode})).await;
+        fx.wait_for("framed composer", |s| s.contains('╭')).await;
+        fx.terminal.send_input("/con");
+        fx.wait_for("context completion", |s| s.contains("context")).await;
+        fx.terminal.resize(45, 20);
+        fx.wait_for("resized composer with completion", |s| s.contains('╭') && s.contains("context")).await;
+        fx.terminal.send_input("\x1b");
+        fx.terminal.send_input("\x15");
+        fx.terminal.send_input("abc");
+        fx.terminal.send_input("\x1b[D");
+        fx.terminal.send_input("X");
+        fx.wait_for("edited composer", |s| s.contains("abXc")).await;
+        fx.cleanup();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn model_selector_enter_applies_to_the_session_only() {
     let _lock = LOCK.lock().await;
     let fx = Fixture::new(json!({})).await;
