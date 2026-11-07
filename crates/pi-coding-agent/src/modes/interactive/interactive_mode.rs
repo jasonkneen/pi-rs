@@ -1863,6 +1863,7 @@ impl Inner {
     }
 
     pub(crate) fn show_status_indicator(&self, indicator: Arc<StatusIndicator>) {
+        indicator.loader().set_animation_enabled(self.settings_manager().get_animate_status_indicators());
         let previous = self.state.lock().active_status_indicator.replace(indicator.clone());
         if let Some(previous) = previous {
             previous.dispose();

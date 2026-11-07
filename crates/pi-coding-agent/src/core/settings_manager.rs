@@ -1637,6 +1637,10 @@ impl SettingsManager {
         })
     }
 
+    pub fn get_animate_status_indicators(&self) -> bool {
+        self.with_settings(|s| bool_or(present(s, "animateStatusIndicators"), true))
+    }
+
     pub fn get_hide_thinking_block(&self) -> bool {
         self.with_settings(|s| bool_or(present(s, "hideThinkingBlock"), defaults::HIDE_THINKING_BLOCK))
     }

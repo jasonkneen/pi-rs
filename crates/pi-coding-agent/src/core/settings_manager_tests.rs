@@ -1290,3 +1290,10 @@ fn content_width_is_optional_and_bounded() {
         assert_eq!(in_memory(json!({"contentMaxWidth": invalid})).get_content_max_width(), None);
     }
 }
+
+#[test]
+fn status_indicator_animation_defaults_to_on() {
+    assert!(in_memory(json!({})).get_animate_status_indicators());
+    assert!(!in_memory(json!({"animateStatusIndicators": false})).get_animate_status_indicators());
+    assert!(in_memory(json!({"animateStatusIndicators": "false"})).get_animate_status_indicators());
+}

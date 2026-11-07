@@ -973,6 +973,26 @@ async fn updates_the_working_state_when_the_same_agent_run_resumes_after_compact
     fx.cleanup();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn disabled_status_animation_survives_extension_indicator_updates() {
+    use pi_coding_agent::core::agent_session::AgentSessionEvent;
+    use pi_coding_agent::core::extensions::types::WorkingIndicatorOptions;
+    let _lock = LOCK.lock().await;
+    let fx = Fixture::new(FixtureOptions {
+        settings: Some(json!({ "animateStatusIndicators": false })),
+        ..Default::default()
+    }).await;
+    let hooks = fx.hooks();
+    hooks.handle_event(AgentSessionEvent::TurnStart);
+    hooks.set_working_indicator(Some(WorkingIndicatorOptions {
+        frames: Some(vec!["A".into(), "B".into()]), interval_ms: Some(10),
+    }));
+    assert_eq!(hooks.active_status_indicator_frame().as_deref(), Some("A"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hooks.active_status_indicator_frame().as_deref(), Some("A"));
+    fx.cleanup();
+}
+
 // Regression test for #9340.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn routes_interactive_response_aborts_through_agent_session() {

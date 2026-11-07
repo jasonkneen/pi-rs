@@ -131,6 +131,14 @@ impl InteractiveModeTestHooks {
         self.inner.active_indicator_kind()
     }
 
+    pub fn active_status_indicator_frame(&self) -> Option<String> {
+        self.inner.state.lock().active_status_indicator.as_ref().map(|i| i.loader().rendered_indicator())
+    }
+
+    pub fn set_working_indicator(&self, options: Option<crate::core::extensions::types::WorkingIndicatorOptions>) {
+        self.inner.set_working_indicator(options);
+    }
+
     /// TS `isInitialized`.
     pub fn is_initialized(&self) -> bool {
         self.inner.state.lock().is_initialized

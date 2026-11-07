@@ -27,6 +27,7 @@ struct State {
     frames: Vec<String>,
     interval: Duration,
     current_frame: usize,
+    animation_enabled: bool,
     interval_id: Option<TimerId>,
     render_indicator_verbatim: bool,
     message: String,
@@ -62,6 +63,7 @@ impl Loader {
                 frames: DEFAULT_FRAMES.iter().map(|s| s.to_string()).collect(),
                 interval: Duration::from_millis(DEFAULT_INTERVAL_MS),
                 current_frame: 0,
+                animation_enabled: true,
                 interval_id: None,
                 render_indicator_verbatim: false,
                 message: message.into(),
@@ -112,13 +114,19 @@ impl Loader {
         self.start();
     }
 
+    /// Enable or disable frame animation without changing the configured indicator.
+    pub fn set_animation_enabled(&self, enabled: bool) {
+        self.lock().animation_enabled = enabled;
+        self.restart_animation();
+    }
+
     fn restart_animation(&self) {
         self.stop();
-        let (frames, interval) = {
+        let (frames, interval, enabled) = {
             let s = self.lock();
-            (s.frames.len(), s.interval)
+            (s.frames.len(), s.interval, s.animation_enabled)
         };
-        if frames <= 1 {
+        if !enabled || frames <= 1 {
             return;
         }
         let weak = self.weak_self.clone();
