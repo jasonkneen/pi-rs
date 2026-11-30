@@ -495,8 +495,10 @@ const promises = {
   async cp(a, b, options = {}) {
     await ops.fsAsync("cp", toPath(a, "src"), toPath(b, "dest"), Boolean(options.recursive), options.force !== false, Boolean(options.errorOnExist));
   },
-  async realpath(p) {
-    return ops.fsAsync("realpath", toPath(p));
+  async realpath(p, options) {
+    const resolved = await ops.fsAsync("realpath", toPath(p));
+    const encoding = encodingOf(options);
+    return encoding === "buffer" ? Buffer.from(resolved) : resolved;
   },
   async readlink(p) {
     return ops.fsAsync("readlink", toPath(p));
@@ -577,6 +579,8 @@ for (const [name, fn] of Object.entries(promises)) {
     );
   };
 }
+// Both variants use the host's native path resolution.
+callbackApi.realpath.native = (...args) => callbackApi.realpath(...args);
 callbackApi.exists = (p, cb) => {
   promises.access(p).then(
     () => cb(true),

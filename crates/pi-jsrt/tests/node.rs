@@ -125,6 +125,27 @@ async fn fs_sync_and_async() {
 }
 
 #[tokio::test]
+async fn fs_realpath_native_can_be_promisified() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = rt_in(dir.path());
+    let v = eval_module(
+        &rt,
+        r#"
+        import { realpath, realpathSync } from "node:fs";
+        import { promisify } from "node:util";
+        const resolve = promisify(realpath.native);
+        export default {
+            matchesSync: await resolve(".") === realpathSync("."),
+            buffer: Buffer.isBuffer(await resolve(".", "buffer")),
+            missing: await resolve("missing").catch((err) => err.code),
+        };
+        "#,
+    )
+    .await;
+    assert_eq!(v, json!({"matchesSync": true, "buffer": true, "missing": "ENOENT"}));
+}
+
+#[tokio::test]
 async fn fs_streams_and_watch() {
     let dir = tempfile::tempdir().unwrap();
     let rt = rt_in(dir.path());

@@ -336,7 +336,11 @@ mod tests {
         let watcher = watch_with_error_handler(dir.path().to_str().unwrap(), listener, Arc::new(|| {})).unwrap();
 
         std::fs::write(dir.path().join("a.json"), "1").unwrap();
-        assert!(wait_until(|| events.lock().iter().any(|e| e.0 == WatchEventType::Change)));
+        assert!(
+            wait_until(|| events.lock().iter().any(|e| e.0 == WatchEventType::Change)),
+            "expected a change event, received {:?}",
+            *events.lock()
+        );
         {
             let events = events.lock();
             assert_eq!(events[0], (WatchEventType::Rename, Some("a.json".to_string())));
@@ -367,7 +371,7 @@ mod tests {
         // FSEvents keeps the Created flag of the file written just before the watch started, so the
         // first event can be a rename; a change for the base name must still arrive.
         let changed = || events.lock().contains(&(WatchEventType::Change, Some("tables.list".to_string())));
-        assert!(wait_until(changed));
+        assert!(wait_until(changed), "expected a file-change event, received {:?}", *events.lock());
         assert!(events.lock().iter().all(|(_, name)| name.as_deref() == Some("tables.list")));
         watcher.close();
     }
