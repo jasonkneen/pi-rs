@@ -545,6 +545,7 @@ static BUILTIN_THEMES: LazyLock<IndexMap<String, ThemeJson>> = LazyLock::new(|| 
         "light".to_string(),
         serde_json::from_str(&strip_bom(BUILTIN_LIGHT_JSON)).expect("built-in light theme is valid"),
     );
+    themes.extend(super::classics::themes());
     themes
 });
 
