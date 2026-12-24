@@ -56,12 +56,27 @@ export const anthropicMessagesApi = builtinApi("anthropic-messages");
 export const azureOpenAIResponsesApi = builtinApi("azure-openai-responses");
 const rustBedrockConverseStreamApi = builtinApi("bedrock-converse-stream");
 let bedrockModuleOverride;
+let bedrockModuleLoader;
 /** TS: `setBedrockProviderModule()` replaces the lazily loaded Bedrock implementation. */
 export function setBedrockProviderModule(module) {
 	bedrockModuleOverride = module;
+	bedrockModuleLoader = undefined;
+}
+/**
+ * TS: `setBedrockProviderLoader(load)` defers the Bedrock implementation to a lazily imported module.
+ * The loader is awaited on the first Bedrock request, so a bundle can split at that import; the Rust
+ * built-in output is used when no override is registered.
+ */
+export function setBedrockProviderLoader(load) {
+	bedrockModuleOverride = undefined;
+	bedrockModuleLoader = load;
 }
 export const bedrockConverseStreamApi = () =>
-	bedrockModuleOverride ? lazyApi(async () => bedrockModuleOverride) : rustBedrockConverseStreamApi();
+	bedrockModuleLoader
+		? lazyApi(() => bedrockModuleLoader())
+		: bedrockModuleOverride
+			? lazyApi(async () => bedrockModuleOverride)
+			: rustBedrockConverseStreamApi();
 export const googleGenerativeAIApi = builtinApi("google-generative-ai");
 export const googleVertexApi = builtinApi("google-vertex");
 export const mistralConversationsApi = builtinApi("mistral-conversations");

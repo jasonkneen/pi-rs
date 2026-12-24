@@ -12,8 +12,8 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 | --- | ---: | ---: | ---: | ---: |
 | `@earendil-works/pi-coding-agent` | 157 | 137 | 20 | 0 |
 | `@earendil-works/pi-tui` | 91 | 88 | 3 | 0 |
-| `@earendil-works/pi-ai` | 77 | 77 | 0 | 0 |
-| `@earendil-works/pi-ai/compat` | 136 | 136 | 0 | 0 |
+| `@earendil-works/pi-ai` | 88 | 88 | 0 | 0 |
+| `@earendil-works/pi-ai/compat` | 148 | 148 | 0 | 0 |
 | `@earendil-works/pi-ai/models` | 11 | 11 | 0 | 0 |
 | `@earendil-works/pi-ai/providers/all` | 12 | 12 | 0 | 0 |
 | `@earendil-works/pi-agent-core` | 9 | 9 | 0 | 0 |
@@ -340,6 +340,10 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 
 - [x] `AI_TELEMETRY_SCHEMA`
 - [x] `AssistantMessageEventStream`
+- [x] `CACHE_WARMING_IDLE_CONTINUATION_PROBABILITY`
+- [x] `CACHE_WARMING_MAX_AGE_MS`
+- [x] `CACHE_WARMING_MAX_IDLE_AGE_MS`
+- [x] `CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS`
 - [x] `DEFAULT_MAX_AGENT_RETRY_DELAY_MS`
 - [x] `EventStream`
 - [x] `InMemoryCredentialStore`
@@ -347,7 +351,9 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `ModelsError`
 - [x] `PI_AI_VERSION`
 - [x] `PI_ATTRIBUTION`
+- [x] `StreamingJsonParser`
 - [x] `StringEnum`
+- [x] `ToolCallArgumentsStream`
 - [x] `Type`
 - [x] `appendAssistantMessageDiagnostic`
 - [x] `calculateCost`
@@ -364,6 +370,7 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `declarationsEqual`
 - [x] `defaultProviderAuthContext`
 - [x] `envApiKeyAuth`
+- [x] `evaluateCacheWarming`
 - [x] `extractDiagnosticError`
 - [x] `fauxAssistantMessage`
 - [x] `fauxProvider`
@@ -373,6 +380,8 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `formatThrownValue`
 - [x] `formatUserAgent`
 - [x] `getAttributionHeaders`
+- [x] `getCacheWarmingDelayMs`
+- [x] `getCacheWarmingRequestOptions`
 - [x] `getClientVersion`
 - [x] `getCurrentSystemMessage`
 - [x] `getCurrentSystemPrompt`
@@ -383,12 +392,14 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `getModelType`
 - [x] `getOpenCodeSessionHeaders`
 - [x] `getOverflowPatterns`
+- [x] `getPromptCacheTtlMs`
 - [x] `getSupportedThinkingLevels`
 - [x] `getSystemMessageText`
 - [x] `getToolStateChanges`
 - [x] `hasApi`
 - [x] `hasNonAdditiveToolChanges`
 - [x] `hasToolRedefinitions`
+- [x] `isCacheWarmingReplayable`
 - [x] `isContextOverflow`
 - [x] `isModelType`
 - [x] `isRecoverableLength`
@@ -428,6 +439,10 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `ANTHROPIC_SERVICE_ACCOUNT_ID_ENV`
 - [x] `ANTHROPIC_WORKSPACE_ID_ENV`
 - [x] `AssistantMessageEventStream`
+- [x] `CACHE_WARMING_IDLE_CONTINUATION_PROBABILITY`
+- [x] `CACHE_WARMING_MAX_AGE_MS`
+- [x] `CACHE_WARMING_MAX_IDLE_AGE_MS`
+- [x] `CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS`
 - [x] `DEFAULT_MAX_AGENT_RETRY_DELAY_MS`
 - [x] `EventStream`
 - [x] `InMemoryCredentialStore`
@@ -435,7 +450,9 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `ModelsError`
 - [x] `PI_AI_VERSION`
 - [x] `PI_ATTRIBUTION`
+- [x] `StreamingJsonParser`
 - [x] `StringEnum`
+- [x] `ToolCallArgumentsStream`
 - [x] `Type`
 - [x] `anthropicMessagesApi`
 - [x] `appendAssistantMessageDiagnostic`
@@ -457,6 +474,7 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `declarationsEqual`
 - [x] `defaultProviderAuthContext`
 - [x] `envApiKeyAuth`
+- [x] `evaluateCacheWarming`
 - [x] `extractDiagnosticError`
 - [x] `fauxAssistantMessage`
 - [x] `fauxProvider`
@@ -471,6 +489,8 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `getApiProvider`
 - [x] `getApiProviders`
 - [x] `getAttributionHeaders`
+- [x] `getCacheWarmingDelayMs`
+- [x] `getCacheWarmingRequestOptions`
 - [x] `getClientVersion`
 - [x] `getCurrentSystemMessage`
 - [x] `getCurrentSystemPrompt`
@@ -488,6 +508,7 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `getModels`
 - [x] `getOpenCodeSessionHeaders`
 - [x] `getOverflowPatterns`
+- [x] `getPromptCacheTtlMs`
 - [x] `getProviders`
 - [x] `getSupportedThinkingLevels`
 - [x] `getSystemMessageText`
@@ -497,6 +518,7 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `hasApi`
 - [x] `hasNonAdditiveToolChanges`
 - [x] `hasToolRedefinitions`
+- [x] `isCacheWarmingReplayable`
 - [x] `isContextOverflow`
 - [x] `isModelType`
 - [x] `isRecoverableLength`
@@ -528,6 +550,7 @@ in pi-rs; the reason is given), `[ ]` missing (only the Chord APIs outside the d
 - [x] `resolveTranscriptTools`
 - [x] `retryAssistantCall`
 - [x] `retryDelayMs`
+- [x] `setBedrockProviderLoader`
 - [x] `setBedrockProviderModule`
 - [x] `stream`
 - [x] `streamAnthropic`
